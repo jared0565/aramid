@@ -84,6 +84,7 @@ from pathlib import Path
 from aramid import __version__
 from aramid import config as config_mod
 from aramid import fleet
+from aramid import gitutil
 from aramid import pipeline
 from aramid import policy
 from aramid import pushrefs
@@ -164,6 +165,33 @@ def _ledger_snapshot(root: Path) -> Ledger:
     ledger._no_record_dir = tmp_dir           # reaped in cmd_check's finally
     ledger._no_record_rmtree = shutil.rmtree
     return ledger
+
+
+def _main_checkout_known(root: Path) -> set[str] | None:
+    """What the main checkout's ledger already knows, when `root` is a linked
+    `git worktree` of a checkout that has a baseline; else None.
+
+    A linked worktree has its own `.aramid/`, so its first pre-push met the
+    fresh-ledger rule and every new warning was waved through, in a repo
+    whose main checkout had been gating for months (measured on 0.21.0,
+    2026-11-28). A worktree is the same repo, so that push is judged
+    against the ids the main checkout has seen. Read from a COPY (sqlite
+    backup, as `--no-record` does): opening the main ledger in place could
+    migrate or lock a file another gate is writing.
+
+    None -- the ordinary fresh-ledger rule applies -- when this is not a
+    linked worktree, or its main checkout has no ledger or no baseline:
+    then there is nothing to judge against. A main ledger that is there
+    and cannot be read RAISES; the caller waves nothing through."""
+    main = gitutil.main_checkout(root)
+    if main is None or not (main / ".aramid" / "ledger.db").exists():
+        return None
+    copy = _ledger_snapshot(main)
+    try:
+        return copy.known_ids() if copy.has_baseline() else None
+    finally:
+        copy.close()
+        copy._no_record_rmtree(copy._no_record_dir, ignore_errors=True)
 
 
 def cmd_check(root, gate: Gate, mode: str, strict: bool = False, as_json: bool = False,
@@ -249,12 +277,34 @@ def cmd_check(root, gate: Gate, mode: str, strict: bool = False, as_json: bool =
                 # Said in the JSON as well as on stderr: a CI step reads the
                 # report, and `exit_code: 0` beside block-tier findings has to
                 # explain itself there (interop rounds 149 s3 / 150).
-                result = dataclasses.replace(
-                    result, grandfathered=tuple(getattr(result, "ratchet_escalated", ()) or ()))
-                grandfathered = True
-                print("aramid: check: fresh ledger -- baseline written; legacy findings do "
-                      "not block the first pre-push run", file=sys.stderr)
-                exit_code = 2 if result.degraded else 0
+                escalated = tuple(getattr(result, "ratchet_escalated", ()) or ())
+                # A linked worktree is not a fresh clone: only what its main
+                # checkout already knows is legacy (see _main_checkout_known).
+                unreadable = False
+                try:
+                    known = _main_checkout_known(root)
+                except Exception:
+                    # Fail closed: unreadable is not "already known". The
+                    # cost is one refused push; the warnings are recorded
+                    # here now, so the next push does not meet them as new.
+                    known, unreadable = set(), True
+                waved = escalated if known is None else tuple(
+                    i for i in escalated if i in known)
+                held = len(escalated) - len(waved)
+                result = dataclasses.replace(result, grandfathered=waved)
+                if held:
+                    why = ("the main checkout's ledger could not be read, so nothing is "
+                           "taken as already known: " if unreadable else "")
+                    print("aramid: check: linked worktree -- this is its first pre-push, "
+                          f"judged against the main checkout's ledger: {why}{held} "
+                          f"warning{'' if held == 1 else 's'} new to the main checkout too "
+                          f"still block{'s' if held == 1 else ''}; {len(waved)} it already "
+                          f"knows do{'es' if len(waved) == 1 else ''} not", file=sys.stderr)
+                else:
+                    grandfathered = True
+                    print("aramid: check: fresh ledger -- baseline written; legacy findings "
+                          "do not block the first pre-push run", file=sys.stderr)
+                    exit_code = 2 if result.degraded else 0
 
         if result.refs_moved:
             # A certified ref moved while the gate ran: the certification is
@@ -287,8 +337,10 @@ def cmd_check(root, gate: Gate, mode: str, strict: bool = False, as_json: bool =
         # its row says why (`refs_moved`, `degraded`). Only the COUNT moves:
         # each finding's stored verdict stays as classified, because an
         # overridden row stored as "block" is re-opened at every gate start.
+        waved_ids = set(result.grandfathered)
         ledger.finish_run(result.run_id, blocking=0 if grandfathered else sum(
-            1 for f in pipeline.gating_blocks(result.findings) if not f.historical))
+            1 for f in pipeline.gating_blocks(result.findings)
+            if not f.historical and f.id not in waved_ids))
 
         # The notice COUNT rides the report (fleet-readiness spec section 8);
         # read here, not in the reporter, which touches no filesystem.

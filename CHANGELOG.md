@@ -12,6 +12,22 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Changed: **a linked worktree's first pre-push is judged against its main
+  checkout's ledger.** A `git worktree` has its own empty `.aramid/`, so
+  its first push counted as the first push of a fresh clone and every new
+  warning in it was let through, in a repo whose main checkout had been
+  gating for months (measured on 0.21.0). Now, when the main checkout has
+  a baseline, only the warnings its ledger already knows are let through;
+  one that is new to the main checkout too blocks, with `aramid: check:
+  linked worktree -- this is its first pre-push, judged against the main
+  checkout's ledger: ...`. **What to do:** fix the warning or accept it
+  (`aramid override`, or `.aramid-suppressions.toml`), as in the main
+  checkout. The main ledger is read from a copy and never written. If it
+  cannot be read, nothing is let through on that push and the message says
+  so. A worktree whose main checkout has no baseline, a fresh clone and CI
+  are unchanged. Overrides are still per checkout: one recorded in the
+  main checkout does not apply in a worktree.
+
 - Changed: **the pre-push hook refuses a push of a commit that is not
   checked out.** The gate reads the checked-out files, so `git push origin
   other-branch` from a clean checkout printed `no findings` for a branch

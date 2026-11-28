@@ -899,6 +899,12 @@ class Ledger:
                 ids = set(e.payload.get("ids", []))
         return ids
 
+    def known_ids(self) -> set[str]:
+        """Every finding id this ledger has ever recorded or baselined:
+        the complement of `is_new`, taken once for a whole set."""
+        _, seen = _materialize(self.events())
+        return set(seen) | self.baseline_ids()
+
     def is_new(self, finding_id: str) -> bool:
         _, seen = _materialize(self.events())
         return finding_id not in self.baseline_ids() and finding_id not in seen

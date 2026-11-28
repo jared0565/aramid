@@ -455,3 +455,125 @@ def test_a_push_of_the_checked_out_branch_still_runs_the_gate(tmp_path, monkeypa
     _hook_stdin(monkeypatch, head)
     assert cmd_check(root, Gate.PRE_PUSH, "range") == 0
     assert calls == ["ran"]
+
+
+# ------------------------------------ a linked worktree's first pre-push ---
+# Measured 2026-11-28 on 0.21.0: a linked `git worktree` has its own empty
+# `.aramid/`, so its first pre-push was "the first push of a fresh clone" and
+# the fresh-ledger rule waved every new warning through, in a repo whose main
+# checkout had been gating for months. A worktree is the same repo: its first
+# push is judged against what the main checkout's ledger has already seen.
+
+_NEW_WARN = RawFinding(tool="eslint", rule="no-undef", severity_raw="1",
+                       file="a.py", line=1, message="undefined name")
+
+
+def _runner(*raws):
+    return SimpleNamespace(run=lambda ctx: RunnerResult(tool="warn", state=ToolState.OK),
+                           parse=lambda result, ctx: list(raws))
+
+
+def _worktree(root) -> tuple[Path, str]:
+    wt = root.parent / "wt"
+    _git(root, "worktree", "add", "-q", "-b", "wt", str(wt))
+    return wt, _git(wt, "rev-parse", "HEAD")
+
+
+def _push_from(monkeypatch, capsys, where, branch, sha, *raws):
+    monkeypatch.setitem(pipeline.RUNNERS, "warn", _runner(*raws))
+    monkeypatch.setitem(pipeline.GATE_RUNNER_KEYS, Gate.PRE_PUSH, ["warn"])
+    _hook_stdin(monkeypatch, sha,
+                text=f"refs/heads/{branch} {sha} refs/heads/{branch} {ZERO}\n")
+    capsys.readouterr()
+    rc = cmd_check(where, Gate.PRE_PUSH, "range", as_json=True)
+    out, err = capsys.readouterr()
+    return rc, json.loads(out), err
+
+
+def _ids(report, rule):
+    return [f["id"] for f in report["findings"] if f["rule"] == rule]
+
+
+def test_a_worktrees_first_push_blocks_a_warning_the_main_checkout_never_saw(
+        tmp_path, monkeypatch, capsys):
+    # Breaks if a new worktree is again treated as a fresh clone: the warning
+    # is new to the whole repo and the ratchet exists to stop exactly that.
+    root, sha, _calls = _arm(tmp_path, monkeypatch)
+    assert _push_from(monkeypatch, capsys, root, "main", sha, _LEGACY_WARN)[0] == 0
+    wt, wsha = _worktree(root)
+
+    rc, report, err = _push_from(monkeypatch, capsys, wt, "wt", wsha, _LEGACY_WARN, _NEW_WARN)
+
+    assert rc == 1
+    assert report["exit_code"] == 1
+    assert report["fresh_ledger_baseline"] is True
+    assert report["grandfathered"] == _ids(report, "no-unused-vars")
+    assert _ids(report, "no-undef")[0] not in report["grandfathered"]
+    assert "legacy findings do not block" not in err
+    assert ("aramid: check: linked worktree -- this is its first pre-push, judged against "
+            "the main checkout's ledger: 1 warning new to the main checkout too still "
+            "blocks; 1 it already knows does not") in err
+
+
+def test_a_worktrees_first_push_passes_on_warnings_the_main_checkout_knows(
+        tmp_path, monkeypatch, capsys):
+    # The other limb: the worktree's empty ledger must not block a push for
+    # the repo's whole legacy backlog.
+    root, sha, _calls = _arm(tmp_path, monkeypatch)
+    assert _push_from(monkeypatch, capsys, root, "main", sha, _LEGACY_WARN)[0] == 0
+    wt, wsha = _worktree(root)
+
+    rc, report, err = _push_from(monkeypatch, capsys, wt, "wt", wsha, _LEGACY_WARN)
+
+    assert rc == 0
+    assert report["grandfathered"] == _ids(report, "no-unused-vars")
+    assert "legacy findings do not block the first pre-push run" in err
+
+
+def test_a_worktree_of_a_main_checkout_with_no_baseline_is_an_ordinary_fresh_ledger(
+        tmp_path, monkeypatch, capsys):
+    # Nothing to judge against: the main checkout never pushed either.
+    root, _sha, _calls = _arm(tmp_path, monkeypatch)
+    wt, wsha = _worktree(root)
+
+    rc, report, _err = _push_from(monkeypatch, capsys, wt, "wt", wsha, _NEW_WARN)
+
+    assert rc == 0
+    assert report["grandfathered"] == _ids(report, "no-undef")
+
+
+def test_the_run_row_counts_only_the_warnings_that_still_block(tmp_path, monkeypatch, capsys):
+    root, sha, _calls = _arm(tmp_path, monkeypatch)
+    _push_from(monkeypatch, capsys, root, "main", sha, _LEGACY_WARN)
+    wt, wsha = _worktree(root)
+
+    _push_from(monkeypatch, capsys, wt, "wt", wsha, _LEGACY_WARN, _NEW_WARN)
+
+    assert [e.payload["blocking"] for e in _events(wt, EventType.RUN_FINISHED)] == [1]
+
+
+def test_a_main_ledger_that_cannot_be_read_waves_nothing_through(tmp_path, monkeypatch, capsys):
+    # The failure direction is chosen: an unreadable main ledger is not "the
+    # main checkout knows these". The warning blocks once and says why.
+    root, sha, _calls = _arm(tmp_path, monkeypatch)
+    _push_from(monkeypatch, capsys, root, "main", sha, _LEGACY_WARN)
+    wt, wsha = _worktree(root)
+    (root / ".aramid" / "ledger.db").write_bytes(b"not a database" * 64)
+
+    rc, report, err = _push_from(monkeypatch, capsys, wt, "wt", wsha, _LEGACY_WARN)
+
+    assert rc == 1
+    assert report["grandfathered"] == []
+    assert "the main checkout's ledger could not be read" in err
+
+
+def test_the_worktree_rule_leaves_the_main_checkouts_ledger_untouched(
+        tmp_path, monkeypatch, capsys):
+    root, sha, _calls = _arm(tmp_path, monkeypatch)
+    _push_from(monkeypatch, capsys, root, "main", sha, _LEGACY_WARN)
+    before = (root / ".aramid" / "ledger.db").read_bytes()
+    wt, wsha = _worktree(root)
+
+    _push_from(monkeypatch, capsys, wt, "wt", wsha, _LEGACY_WARN, _NEW_WARN)
+
+    assert (root / ".aramid" / "ledger.db").read_bytes() == before
