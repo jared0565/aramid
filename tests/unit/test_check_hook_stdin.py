@@ -405,3 +405,53 @@ def test_an_engine_error_mid_run_exits_three_and_records_a_red_row(tmp_path, mon
     (row,) = fleet.read_rows()
     assert row["engine_error"] is True
     assert row["exit_code"] == 3
+
+
+# ------------------------------------------- a ref that is not checked out ---
+
+def _side(root) -> str:
+    _git(root, "checkout", "-q", "-b", "side")
+    (root / "b.py").write_text("y = 2\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "side work")
+    sha = _git(root, "rev-parse", "HEAD")
+    _git(root, "checkout", "-q", "main")
+    return sha
+
+
+def test_a_push_of_a_branch_that_is_not_checked_out_is_refused_unexamined(
+        tmp_path, monkeypatch, capsys):
+    # Breaks if `git push origin other-branch` from a clean checkout passes
+    # again: the gate reads the checked-out files, not the commit git names.
+    root, _head, calls = _arm(tmp_path, monkeypatch)
+    side = _side(root)
+    _hook_stdin(monkeypatch, side,
+                text=f"refs/heads/side {side} refs/heads/side {ZERO}\n")
+
+    rc = cmd_check(root, Gate.PRE_PUSH, "range")
+
+    assert rc == 1
+    assert calls == []                                  # nothing ran on the wrong tree
+    err = capsys.readouterr().err
+    assert f"aramid: pre-push: refused -- side is at {side[:12]}" in err
+    assert "`git switch side`" in err
+    assert _events(root, EventType.RUN_STARTED) == []   # no row: no tool vouched
+
+
+def test_the_refusal_is_not_softened_by_a_fresh_ledger(tmp_path, monkeypatch):
+    # Breaks if the refusal moves below the fresh-ledger downgrade, which
+    # waves a first push through.
+    root, _head, _calls = _arm(tmp_path, monkeypatch)
+    side = _side(root)
+    assert not (root / ".aramid" / "ledger.db").exists()
+    _hook_stdin(monkeypatch, side,
+                text=f"refs/heads/side {side} refs/heads/side {ZERO}\n")
+    assert cmd_check(root, Gate.PRE_PUSH, "range", strict=True) == 1
+
+
+def test_a_push_of_the_checked_out_branch_still_runs_the_gate(tmp_path, monkeypatch):
+    root, head, calls = _arm(tmp_path, monkeypatch)
+    _side(root)
+    _hook_stdin(monkeypatch, head)
+    assert cmd_check(root, Gate.PRE_PUSH, "range") == 0
+    assert calls == ["ran"]

@@ -233,3 +233,114 @@ def test_payload_shapes_are_plain_dicts():
                                            "remote_ref": "refs/heads/main", "remote_sha": ZERO}]
     assert pushrefs.payload_moved([pushrefs.Moved("refs/heads/main", "a" * 40, "b" * 40)]) == \
         [{"ref": "refs/heads/main", "before": "a" * 40, "after": "b" * 40}]
+
+
+# ------------------------------------------- a ref that is not checked out ---
+# Measured 2026-11-28 on 0.21.0: `git push origin other-branch` from a clean
+# checkout printed `no findings` for a branch holding a semgrep finding. The
+# gate reads the checked-out FILES; the commits git names on stdin are only
+# pinned against moving. A consumer's push went out that way on 2026-11-27,
+# two minutes after its own worktree had refused it.
+
+def _side_branch(r) -> str:
+    """A commit on `side` that `main` does not hold; `main` stays checked out."""
+    _git(r, "checkout", "-q", "-b", "side")
+    _git(r, "commit", "-q", "--allow-empty", "-m", "side work")
+    sha = _git(r, "rev-parse", "HEAD")
+    _git(r, "checkout", "-q", "main")
+    return sha
+
+
+def _cert(r, *refs):
+    return pushrefs.certify(r, list(refs), hook=True)
+
+
+def test_the_checked_out_commit_is_examined(tmp_path):
+    r = _repo(tmp_path)
+    head = _git(r, "rev-parse", "HEAD")
+    ref = pushrefs.PushRef("refs/heads/main", head, "refs/heads/main", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, ref)) == []
+
+
+def test_a_branch_that_is_not_checked_out_is_unexamined(tmp_path):
+    # Breaks if the gate goes back to certifying whatever git names while
+    # reading the files of another commit.
+    r = _repo(tmp_path)
+    side = _side_branch(r)
+    ref = pushrefs.PushRef("refs/heads/side", side, "refs/heads/side", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, ref)) == [ref]
+
+
+def test_an_ancestor_of_the_checked_out_commit_is_examined(tmp_path):
+    # `git push origin main` from a branch built on main, and a release tag
+    # on a commit HEAD has moved past: the checked-out history holds them.
+    r = _repo(tmp_path)
+    base = _git(r, "rev-parse", "HEAD")
+    _git(r, "commit", "-q", "--allow-empty", "-m", "c1")
+    ref = pushrefs.PushRef("refs/heads/old", base, "refs/heads/old", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, ref)) == []
+
+
+def test_a_descendant_of_the_checked_out_commit_is_unexamined(tmp_path):
+    # Breaks if the ancestry test is run the wrong way round: a commit AHEAD
+    # of HEAD holds work the checked-out files do not.
+    r = _repo(tmp_path)
+    _git(r, "checkout", "-q", "-b", "ahead")
+    _git(r, "commit", "-q", "--allow-empty", "-m", "ahead")
+    ahead = _git(r, "rev-parse", "HEAD")
+    _git(r, "checkout", "-q", "main")
+    ref = pushrefs.PushRef("refs/heads/ahead", ahead, "refs/heads/ahead", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, ref)) == [ref]
+
+
+def test_an_annotated_tag_on_the_checked_out_commit_is_examined(tmp_path):
+    # git hands the hook the TAG object's id; it has to be peeled to compare.
+    r = _repo(tmp_path)
+    _git(r, "tag", "-a", "v1", "-m", "v1")
+    tag_obj = _git(r, "rev-parse", "refs/tags/v1")
+    assert tag_obj != _git(r, "rev-parse", "HEAD")
+    ref = pushrefs.PushRef("refs/tags/v1", tag_obj, "refs/tags/v1", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, ref)) == []
+
+
+def test_an_annotated_tag_on_another_branch_is_unexamined(tmp_path):
+    r = _repo(tmp_path)
+    _side_branch(r)
+    _git(r, "tag", "-a", "vside", "-m", "x", "side")
+    ref = pushrefs.PushRef("refs/tags/vside", _git(r, "rev-parse", "refs/tags/vside"),
+                           "refs/tags/vside", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, ref)) == [ref]
+
+
+def test_an_object_git_cannot_resolve_is_unexamined(tmp_path):
+    # Fail closed, as `drift` does: a sha this repo cannot read is not a
+    # commit anyone here examined.
+    r = _repo(tmp_path)
+    ref = pushrefs.PushRef("refs/heads/x", "a" * 40, "refs/heads/x", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, ref)) == [ref]
+
+
+def test_only_the_refs_off_the_checked_out_history_are_named(tmp_path):
+    r = _repo(tmp_path)
+    head = _git(r, "rev-parse", "HEAD")
+    side = _side_branch(r)
+    good = pushrefs.PushRef("refs/heads/main", head, "refs/heads/main", ZERO)
+    bad = pushrefs.PushRef("refs/heads/side", side, "refs/heads/side", ZERO)
+    assert pushrefs.unexamined(r, _cert(r, good, bad)) == [bad]
+
+
+def test_a_run_by_hand_names_no_refs_and_has_nothing_unexamined(tmp_path):
+    r = _repo(tmp_path)
+    assert pushrefs.unexamined(r, pushrefs.certify(r, [], hook=False)) == []
+
+
+def test_the_refusal_names_the_ref_both_commits_and_the_way_out(tmp_path):
+    r = _repo(tmp_path)
+    head = _git(r, "rev-parse", "HEAD")
+    side = _side_branch(r)
+    cert = _cert(r, pushrefs.PushRef("refs/heads/side", side, "refs/heads/side", ZERO))
+    assert pushrefs.render_unexamined(pushrefs.unexamined(r, cert), cert) == (
+        f"refused -- side is at {side[:12]}, which is not the commit checked out here "
+        f"({head[:12]}) and not an ancestor of it. The gate examines the checked-out "
+        "files, so that commit would be pushed without being examined. Check it out "
+        "and push from there (`git switch side`); nothing was run.")

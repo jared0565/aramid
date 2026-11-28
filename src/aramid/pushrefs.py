@@ -162,6 +162,59 @@ def drift(root: Path, cert: Certification) -> list[Moved]:
     return moved
 
 
+def _is_ancestor(root: Path, commit: str, of: str) -> bool:
+    try:
+        cp = gitutil._run(root, "merge-base", "--is-ancestor", commit, of)
+    except Exception:
+        return False
+    return cp.returncode == 0
+
+
+def unexamined(root: Path, cert: Certification) -> list[PushRef]:
+    """The certified refs whose commit is not in the checked-out history.
+
+    The gate reads the checked-out FILES. git's stdin lines say which commits
+    ship, and nothing ties the two together: `git push origin other-branch`
+    from a clean checkout printed `no findings` for a branch holding a finding
+    (measured on 0.21.0, 2026-11-28; a consumer's push went out that way the
+    day before, two minutes after its own worktree had refused it). So a ref
+    passes only when its commit IS the checked-out one or an ancestor of it.
+
+    An ancestor passes because the checked-out history holds it: `git push
+    origin main` from a branch built on main, a tag on a commit HEAD has moved
+    past. That is a judgement about reach, not proof: the files of the
+    ancestor's own tree are not the ones read.
+
+    Fails closed, like `drift`: a sha that does not peel to a commit here, or
+    no HEAD to compare with, is unexamined. No refs (a run by hand) is no
+    claim about any commit, so nothing is unexamined."""
+    root = Path(root)
+    out: list[PushRef] = []
+    for r in cert.refs:
+        commit = _resolve(root, r.local_sha)
+        if commit is None or cert.head_at_start is None:
+            out.append(r)
+        elif commit != cert.head_at_start and not _is_ancestor(root, commit, cert.head_at_start):
+            out.append(r)
+    return out
+
+
+def render_unexamined(refs, cert: Certification) -> str:
+    """One refusal sentence per ref, each complete by itself."""
+    head = (cert.head_at_start or "nothing")[:12]
+    lines = []
+    for r in refs:
+        name = short_ref(r.local_ref)
+        switch = (f"git switch {name}" if r.local_ref.startswith("refs/heads/")
+                  else f"git switch --detach {name}")
+        lines.append(
+            f"refused -- {name} is at {r.local_sha[:12]}, which is not the commit checked "
+            f"out here ({head}) and not an ancestor of it. The gate examines the "
+            "checked-out files, so that commit would be pushed without being examined. "
+            f"Check it out and push from there (`{switch}`); nothing was run.")
+    return "\n".join(lines)
+
+
 def short_ref(ref: str) -> str:
     for prefix in ("refs/heads/", "refs/tags/"):
         if ref.startswith(prefix):

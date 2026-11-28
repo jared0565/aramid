@@ -130,6 +130,9 @@ def render_console(result: GateResult, ledger: Ledger) -> str:
         # exactly these, was named nowhere. `--json` has said it since rounds
         # 149/150 (`escalated_by_ratchet`).
         escalated = set(getattr(result, "ratchet_escalated", ()) or ())
+        # Not the ones a fresh ledger's first push waved through: they are
+        # printed [BLOCK] and block nothing, and stderr has said why.
+        escalated -= set(getattr(result, "grandfathered", ()) or ())
         raised = [f.id for f in new_findings if f.id in escalated]
         if raised:
             one = len(raised) == 1

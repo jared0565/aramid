@@ -206,6 +206,16 @@ def cmd_check(root, gate: Gate, mode: str, strict: bool = False, as_json: bool =
                       "empty ref list; gate not run", file=sys.stderr)
                 return 0
             certified = pushrefs.certify(root, refs, hook=hook_text is not None)
+            off_tree = pushrefs.unexamined(root, certified)
+            if off_tree:
+                # The runners read the checked-out files; these commits are
+                # not in the checked-out history, so a pass would certify
+                # code nothing looked at. Refused BEFORE anything runs, and
+                # above the fresh-ledger downgrade, which waves a first push
+                # through. No run row: no tool vouched for anything.
+                for line in pushrefs.render_unexamined(off_tree, certified).splitlines():
+                    print("aramid: pre-push: " + line, file=sys.stderr)
+                return 1
 
         # Gate START, before anything detects. Deliberately not on the
         # detection path: every armed tool's gate skips records whose status

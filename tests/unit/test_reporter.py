@@ -628,3 +628,12 @@ def test_a_run_that_names_no_gate_adds_nothing_to_no_findings(tmp_path):
     # is read as "the commit tier".
     lines = _rendered(tmp_path)
     assert "no findings" in lines and not any("commit-tier" in ln for ln in lines)
+
+
+def test_a_finding_the_fresh_ledger_waved_through_is_not_said_to_block(tmp_path):
+    # Breaks if the ratchet note claims a block on a first push that passed:
+    # the fresh-ledger rule grandfathers exactly the escalated findings.
+    lines = _rendered(tmp_path, findings=[_f("esc1", verdict=Verdict.BLOCK)],
+                      new_ids=["esc1"], ratchet_escalated=("esc1",),
+                      fresh_ledger_baseline=True, grandfathered=("esc1",))
+    assert not any("WARN tier" in ln for ln in lines), lines

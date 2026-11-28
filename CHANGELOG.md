@@ -12,6 +12,24 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Changed: **the pre-push hook refuses a push of a commit that is not
+  checked out.** The gate reads the checked-out files, so `git push origin
+  other-branch` from a clean checkout printed `no findings` for a branch
+  nothing had looked at: semgrep, gitleaks, ruff and the tests all ran on
+  the wrong tree. Measured on 0.21.0, and found in a consumer's records,
+  where a push went out that way two minutes after a worktree had refused
+  it. Now a pushed ref passes only when its commit is the checked-out one
+  or an ancestor of it; anything else exits 1 before any tool runs, with
+  `aramid: pre-push: refused -- <ref> is at <sha>, which is not the commit
+  checked out here ...` and the `git switch` that fixes it. **What to do:**
+  check the branch out and push from there. `git push --all` or `--tags`
+  with a branch or tag off the checked-out history is refused the same
+  way. A deletion, a tag on the checked-out commit or on one behind it,
+  and `git push origin main` from a branch built on main still pass. A run
+  by hand or in CI names no refs and is unchanged. An ancestor passes on
+  the strength of the history holding it; its own files are still not the
+  ones read.
+
 Three changes to what the gate prints, from a consumer's report (interop
 round 357). `check --json` is unchanged.
 

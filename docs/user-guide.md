@@ -210,6 +210,16 @@ The classifier (`policy.classify`) is the single source of truth, and the split 
 
 So apart from aramid's own checks and the mutation gates, only the semgrep rules (the pack's and the OWASP block-list's) and LLM findings are gated by an arming flag — gitleaks, the curated ruff rules, failing tests, and ≥critical CVEs block unconditionally, bake state or not.
 
+### The pre-push gate examines what is checked out
+
+The runners read the files in your working tree. git tells the hook which commits a push carries, and the gate refuses a push whose commit is not the checked-out one or an ancestor of it, before any tool runs:
+
+```
+aramid: pre-push: refused -- side is at 2bf7ba1e7ca0, which is not the commit checked out here (d604156e960f) and not an ancestor of it. The gate examines the checked-out files, so that commit would be pushed without being examined. Check it out and push from there (`git switch side`); nothing was run.
+```
+
+Check the branch out and push again. `git push --all` and `git push --tags` are refused the same way when one of the refs is off the checked-out history. A deletion, a tag on the checked-out commit or one behind it, and `git push origin main` from a branch built on main all pass. An ancestor passes because the checked-out history holds it, not because its own files were read. Uncommitted changes are a separate matter: the gate reads the files as they are on disk.
+
 ### The pre-push no-new-warnings ratchet
 
 At `pre-push` only, any `WARN` finding that is **new** (never seen before in the ledger) is escalated to `BLOCK`. Five kinds are exempt: the dependency audit's `deps-audit-shape-unrecognized` rule and `cargo-audit-warnings` findings, which the push's author cannot fix by changing the push; the `tdd` and `red-proof` findings, which block only once armed ([section 9](#9-the-bake-then-arm-model)); and `inline-suppressed-block` findings, which never block, and which a repo meets all at once on its first run after upgrading ([section 5](#a-marker-that-hides-a-block-rule--inline-suppressed-block)). The LLM and mutation ledger gates' findings (`llm-review`, `mutation`, `mutation-score`) are added after the ratchet has run, so it never escalates them either. `pre-commit` has no ratchet at all.
