@@ -173,6 +173,12 @@ class GateResult:
     # its JSON name (`tools`) made an undercount read as a complete count, and
     # someone asking "did the suite run in this gate?" got the wrong answer.
     tools_ran: tuple = ()
+    # Which gate tier ran: "pre-commit", "pre-push" or "all"; None on a
+    # hand-built result. For the console, which has to say that a clean commit
+    # gate ran neither semgrep nor the suite (interop round 357). `tools_ran`
+    # cannot answer that: it holds tool NAMES of the runners that finished OK
+    # (`gitleaks-inline`, `pytest`), not the tier's runner keys.
+    gate: str | None = None
     # {tool: repo-relative log path} for the logs this run ACTUALLY wrote.
     #
     # Carried rather than derived at render time for two reasons. The reporter
@@ -1634,6 +1640,7 @@ def run_gate(root: Path, gate: Gate, mode: str, cfg: config_mod.Config, ledger: 
                        # re-derivation: the two surfaces disagreeing about what
                        # ran is the defect this closes.
                        tools_ran=tuple(sorted(scope_tools)),
+                       gate=str(gate),
                        stacks=tuple(sorted(ctx.stacks)),
                        pip_audit_applies=bool(deps.python_sources(ctx.root)),
                        refs_moved=tuple(moved or ()))

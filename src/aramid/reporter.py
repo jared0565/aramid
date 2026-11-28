@@ -9,8 +9,10 @@ a simple open-finding count rather than an "open > 30 days" figure.
 import dataclasses
 import json
 
+from aramid import pipeline
+from aramid.fingerprint import normalize_path
 from aramid.ledger import Ledger, _is_synthetic_path
-from aramid.models import Finding, Verdict
+from aramid.models import Finding, Gate, Verdict
 from aramid.pipeline import GateResult
 
 ROTATE_WARNING = "rotate the credential — deleting the line does not fix the leak"
@@ -121,6 +123,23 @@ def render_console(result: GateResult, ledger: Ledger) -> str:
         lines.append(f"NEW findings ({len(new_findings)}):")
         for f in new_findings:
             lines.append(_render_finding(f, result.log_paths, state))
+        # WHY some of them block (interop round 357). The ratchet turns a new
+        # WARN into a BLOCK after the ledger has stored it as `warn`, so the
+        # console said [BLOCK] with nothing telling "fix the vulnerability"
+        # from "you added a warning" -- and `aramid override`, which accepts
+        # exactly these, was named nowhere. `--json` has said it since rounds
+        # 149/150 (`escalated_by_ratchet`).
+        escalated = set(getattr(result, "ratchet_escalated", ()) or ())
+        raised = [f.id for f in new_findings if f.id in escalated]
+        if raised:
+            one = len(raised) == 1
+            lines.append(
+                f"  {len(raised)} of these {'is' if one else 'are'} WARN tier and "
+                f"{'blocks' if one else 'block'} only because {'it is' if one else 'they are'} "
+                f"new (the pre-push no-new-warnings ratchet): {', '.join(raised)}. "
+                f"Fix {'it' if one else 'them'}, or accept {'it' if one else 'one'} with "
+                "`aramid override <id> --reason \"...\"` (machine-local) or an entry in "
+                ".aramid-suppressions.toml (committed).")
     if still_blocking:
         lines.append(f"STILL BLOCKING ({len(still_blocking)}) -- seen before, "
                      "and still failing this gate:")
@@ -130,6 +149,15 @@ def render_console(result: GateResult, ledger: Ledger) -> str:
         lines.append(f"(+{len(quiet_baseline)} baseline findings)")
     if not result.findings:
         lines.append("no findings")
+        # A clean commit gate is not a clean gate: semgrep and the suite run
+        # at pre-push only. Round 357: this line was reported as a clean gate
+        # and the push was refused minutes later. On its own line, so the
+        # first still reads `no findings` to anything matching it.
+        commit_tier = set(pipeline.GATE_RUNNER_KEYS[Gate.PRE_COMMIT])
+        if (getattr(result, "gate", None) == Gate.PRE_COMMIT
+                and not commit_tier & {"semgrep", "tests"}):
+            lines.append("  (commit-tier checks only: semgrep and the test suite did "
+                         "not run here; the pre-push gate runs them)")
 
     if result.degraded:
         lines.append("skipped (degraded tools):")
@@ -173,11 +201,34 @@ def render_console(result: GateResult, ledger: Ledger) -> str:
         # tier-agnostic (design doc section 6 amendment, 2026-08-09) -- the
         # file is now the correct answer at either tier, and it is the only
         # one of the two a teammate ever sees.
-        lines.append(
-            f"stale override {record.id} -- re-affirm it: `aramid override {record.id} --reason` "
-            "(WARN only, machine-local) or an entry in .aramid-suppressions.toml "
-            "(any tier, committed)"
-        )
+        routes = ("(WARN only, machine-local) or an entry in .aramid-suppressions.toml "
+                  "(any tier, committed)")
+        # A record goes stale when the line it accepted is edited: the id is a
+        # hash of that line, so the finding comes back under a new one. The
+        # command has to name the NEW id -- overriding the dead one accepts
+        # nothing (round 357 met `aramid override <old id>` here). With two
+        # candidates none is named as the replacement: one may be a second
+        # use nobody accepted.
+        heirs = [f for f in result.findings
+                 if f.tool == record.tool and f.rule == record.rule
+                 and normalize_path(f.file) == normalize_path(record.path)]
+        if len(heirs) == 1:
+            lines.append(
+                f"stale override {record.id} -- the line it accepted changed. This run's "
+                f"finding for the same rule in {record.path} is {heirs[0].id} "
+                f"(line {heirs[0].line}): read it, then re-affirm with "
+                f"`aramid override {heirs[0].id} --reason` {routes}")
+        elif heirs:
+            named = ", ".join(f"{f.id} (line {f.line})" for f in heirs)
+            lines.append(
+                f"stale override {record.id} -- the line it accepted changed. This run has "
+                f"{len(heirs)} findings for the same rule in {record.path}: {named}. Read "
+                f"each, then re-affirm the one it covered with `aramid override <id> "
+                f"--reason` {routes}")
+        else:
+            lines.append(
+                f"stale override {record.id} -- re-affirm it: "
+                f"`aramid override {record.id} --reason` {routes}")
 
     # A count only, never a `shown` event: the gate is the cheapest surface
     # and must stay so. The full lines live in the session-start hook and

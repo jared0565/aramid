@@ -12,6 +12,32 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+Three changes to what the gate prints, from a consumer's report (interop
+round 357). `check --json` is unchanged.
+
+- Fixed: the `stale override` line named the wrong id. When the line an
+  accepted finding sits on is edited, the finding comes back under a new
+  id, and the gate told you to re-affirm with `aramid override <old id>`,
+  which accepts nothing. It now names the finding that replaced it, its
+  line, and the command with that id. With two candidates in the file it
+  lists both and names neither as the replacement. An acceptance is still
+  one decision per edit of the accepted line, by design; a line that only
+  moves keeps its id and its acceptance.
+
+- Changed: a new WARN finding that blocks a push only because it is new
+  (the no-new-warnings ratchet) is now named as that under the `NEW
+  findings` list, with the two ways to accept it. It still prints as
+  `[BLOCK]`. Before, nothing in the console told it from a BLOCK-tier
+  finding, and `aramid override`, which accepts it, was not mentioned.
+
+- Changed: a clean commit-tier run prints a second line under `no
+  findings`: `(commit-tier checks only: semgrep and the test suite did not
+  run here; the pre-push gate runs them)`. The first line is unchanged.
+
+- Docs: the user guide says what the triage blast-radius score reads from
+  graphite (the graph file, not `graphite impact`) and that a missing graph
+  scores 0 (interop round 310).
+
 - Fixed: the daily clean-up of fleet rows keeps a main checkout's own
   newest row when a registered linked worktree of it has a newer one.
   In 0.21.0 the worktree's row stood in for it, so with both silent for

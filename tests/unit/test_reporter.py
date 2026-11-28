@@ -526,3 +526,105 @@ def test_an_accepted_degradation_says_so(tmp_path):
     assert "infrastructure_bypass" in out, "the reader is told where the acceptance is recorded"
     assert json.loads(reporter.render_json(result))["accepted_reason"] == "fixed in a3f53c9, unreleased"
     ledger.close()
+
+
+# ------------------------------------------- interop round 357 (2026-11-28) ---
+# A consumer accepted a semgrep finding, edited the statement, and met three
+# things in the console: a stale line whose command named the DEAD id, a
+# `[BLOCK]` on a finding the ledger stored as `warn` with advice naming only
+# the suppressions file, and -- on the commit before -- a bare `no findings`
+# from a gate that had not run semgrep at all.
+
+def _rendered(tmp_path, **kw):
+    ledger = Ledger(tmp_path / "l.db")
+    base = dict(exit_code=0, findings=[], degraded=[], new_ids=[], stale_overrides=[],
+                run_id="r1")
+    out = reporter.render_console(GateResult(**{**base, **kw}), ledger)
+    ledger.close()
+    return out.splitlines()
+
+
+def test_a_stale_override_names_the_finding_that_replaced_it(tmp_path):
+    # Breaks if the stale line goes back to printing `aramid override <old id>`
+    # when this run holds the finding the edit produced: overriding a dead id
+    # accepts nothing.
+    stale = [OverrideRecord(id="old1", tool="semgrep", rule="r.fn", path="s/t.mjs",
+                            reason="reads our own file")]
+    new = _f("new1", tool="semgrep", rule="r.fn", verdict=Verdict.BLOCK, file="s/t.mjs", line=44)
+    lines = _rendered(tmp_path, exit_code=1, findings=[new], new_ids=["new1"],
+                      stale_overrides=stale)
+    assert ("stale override old1 -- the line it accepted changed. This run's finding for "
+            "the same rule in s/t.mjs is new1 (line 44): read it, then re-affirm with "
+            "`aramid override new1 --reason` (WARN only, machine-local) or an entry in "
+            ".aramid-suppressions.toml (any tier, committed)") in lines
+
+
+def test_a_stale_override_with_two_candidates_names_both_and_no_command(tmp_path):
+    # Breaks if the line picks one of two findings as "the" replacement: with
+    # two, one may be a second use nobody accepted.
+    stale = [OverrideRecord(id="old1", tool="semgrep", rule="r.fn", path="s/t.mjs", reason="x")]
+    found = [_f("new1", tool="semgrep", rule="r.fn", file="s/t.mjs", line=44),
+             _f("new2", tool="semgrep", rule="r.fn", file="s/t.mjs", line=60),
+             _f("other", tool="semgrep", rule="r.fn", file="s/u.mjs", line=3)]
+    lines = _rendered(tmp_path, findings=found, new_ids=["new1", "new2", "other"],
+                      stale_overrides=stale)
+    assert ("stale override old1 -- the line it accepted changed. This run has 2 findings "
+            "for the same rule in s/t.mjs: new1 (line 44), new2 (line 60). Read each, then "
+            "re-affirm the one it covered with `aramid override <id> --reason` (WARN only, "
+            "machine-local) or an entry in .aramid-suppressions.toml (any tier, "
+            "committed)") in lines
+
+
+def test_a_ratchet_escalated_new_finding_is_named_as_warn_tier(tmp_path):
+    # Breaks if the console prints an escalated WARN as a bare [BLOCK] again:
+    # the reader cannot tell "fix the vulnerability" from "you added a warning".
+    found = [_f("esc1", tool="semgrep", rule="r.fn", verdict=Verdict.BLOCK),
+             _f("real1", tool="gitleaks", rule="k", verdict=Verdict.BLOCK)]
+    lines = _rendered(tmp_path, exit_code=1, findings=found, new_ids=["esc1", "real1"],
+                      ratchet_escalated=("esc1",))
+    assert ("  1 of these is WARN tier and blocks only because it is new (the pre-push "
+            "no-new-warnings ratchet): esc1. Fix it, or accept it with `aramid override "
+            "<id> --reason \"...\"` (machine-local) or an entry in "
+            ".aramid-suppressions.toml (committed).") in lines
+    assert lines.index("NEW findings (2):") < next(
+        i for i, ln in enumerate(lines) if ln.startswith("  1 of these is WARN tier"))
+
+
+def test_two_escalated_findings_are_counted_in_the_plural(tmp_path):
+    found = [_f("esc1", verdict=Verdict.BLOCK), _f("esc2", verdict=Verdict.BLOCK)]
+    lines = _rendered(tmp_path, exit_code=1, findings=found, new_ids=["esc1", "esc2"],
+                      ratchet_escalated=("esc1", "esc2"))
+    assert any(ln.startswith("  2 of these are WARN tier and block only because they are "
+                             "new (the pre-push no-new-warnings ratchet): esc1, esc2. Fix "
+                             "them, or accept one with `aramid override <id>")
+               for ln in lines), lines
+
+
+def test_no_ratchet_note_without_an_escalation(tmp_path):
+    # Breaks if an intrinsic BLOCK is told it can be overridden.
+    lines = _rendered(tmp_path, exit_code=1, findings=[_f("real1", verdict=Verdict.BLOCK)],
+                      new_ids=["real1"])
+    assert not any("WARN tier" in ln for ln in lines), lines
+
+
+def test_a_clean_commit_tier_run_says_what_it_did_not_run(tmp_path):
+    # Breaks if `no findings` from the commit gate reads as a clean gate again:
+    # semgrep and the suite run at pre-push, and that push was then refused.
+    lines = _rendered(tmp_path, gate="pre-commit",
+                      tools_ran=("gitleaks", "gitleaks-inline", "ruff", "shadow"))
+    at = lines.index("no findings")
+    assert lines[at + 1] == ("  (commit-tier checks only: semgrep and the test suite did "
+                             "not run here; the pre-push gate runs them)")
+
+
+def test_a_clean_push_tier_run_adds_nothing_to_no_findings(tmp_path):
+    # Breaks if the note is printed for a gate that did run them.
+    lines = _rendered(tmp_path, gate="pre-push", tools_ran=("gitleaks", "ruff", "semgrep"))
+    assert "no findings" in lines and not any("commit-tier" in ln for ln in lines)
+
+
+def test_a_run_that_names_no_gate_adds_nothing_to_no_findings(tmp_path):
+    # Breaks if a result with no `gate` (an older caller, a hand-built result)
+    # is read as "the commit tier".
+    lines = _rendered(tmp_path)
+    assert "no findings" in lines and not any("commit-tier" in ln for ln in lines)
