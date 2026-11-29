@@ -245,10 +245,15 @@ def nested_js_dirs(root: Path, found: dict[str, list[str]] | None = None) -> lis
     names and doctor all read this one answer.
 
     Empty when package.json is at the root: that repo is gated at the root,
-    exactly as before, whatever lies below it. `found` is a
+    exactly as before, whatever lies below it. Empty too when a JS lockfile
+    is at the root with no package.json: `detect_package_manager` already
+    selects the root audit there, and directories below would give the run a
+    second result under the same package manager's name, which the pipeline
+    keys logs, skip streaks and resolution by. `found` is a
     `detect_unrooted_stacks(root)` result the caller already has, so a gate
     walks the tree once for this and for the notices."""
-    if (root / "package.json").exists():
+    marker, lockfiles = _ROOT_GATED_STACKS["js"]
+    if (root / marker).exists() or any((root / lock).exists() for lock in lockfiles):
         return []
     if found is None:
         found = detect_unrooted_stacks(root)

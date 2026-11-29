@@ -32,6 +32,24 @@ def test_a_rooted_repo_has_no_nested_js_dirs(tmp_path):
     assert nested_js_dirs(tmp_path) == []
 
 
+@pytest.mark.parametrize("lock", ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"])
+def test_a_js_lockfile_at_the_root_is_a_root_project_too(tmp_path, lock):
+    """No package.json at the root, but a JS lockfile: the dependency audit
+    already runs at the root there (`detect_package_manager`). Gating the
+    directories below as well would give one run two results named after
+    the same package manager, and the pipeline keys everything by that
+    name. Gated at the root, as before."""
+    (tmp_path / lock).write_text("{}", encoding="utf-8")
+    _js(tmp_path, "web")
+    assert nested_js_dirs(tmp_path) == []
+
+
+def test_a_cargo_lockfile_at_the_root_is_not_a_js_project(tmp_path):
+    (tmp_path / "Cargo.lock").write_text("", encoding="utf-8")
+    _js(tmp_path, "web")
+    assert nested_js_dirs(tmp_path) == ["web"]
+
+
 def test_unrooted_dirs_are_sorted_posix_and_need_a_lockfile(tmp_path):
     _js(tmp_path, "web/worker")
     _js(tmp_path, "api", lock="pnpm-lock.yaml")
