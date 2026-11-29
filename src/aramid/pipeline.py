@@ -437,7 +437,10 @@ def _is_applicable(key: str, ctx: RunContext) -> bool:
     if key == "typecheck":
         return typecheck.has_tsconfig(ctx.root) or typecheck.has_mypy_config(ctx.root)
     if key == "deps":
-        return ctx.pkg_manager is not None or bool(deps.python_sources(ctx.root))
+        # ...or a JS project in a subdirectory (`detectors.nested_js_dirs`):
+        # the audit runs in each one.
+        return (ctx.pkg_manager is not None or bool(deps.python_sources(ctx.root))
+                or bool(deps.js_dirs_of(ctx)))
     if key == "tests":
         # `[tests].enabled = false` removes the gate rather than degrading
         # it: a runner that is never selected cannot surface as

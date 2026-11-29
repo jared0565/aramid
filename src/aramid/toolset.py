@@ -197,6 +197,11 @@ def _expand_keys(keys, root: Path, ctx) -> set[str]:
                     names.add(deps.NAME_CARGO_AUDIT_WARNINGS)
             elif ctx.pkg_manager:
                 names.add(ctx.pkg_manager)
+            # Subdirectory JS projects: each one's package manager is a tool
+            # the audit reports under. A directory with no manager left to
+            # name (`deps._NO_MANAGER`) stamps no finding, so it is not one.
+            names.update(pm for pm in deps.nested_js_managers(root, deps.js_dirs_of(ctx))
+                         if pm in deps._JS_AUDIT_ARGV)
             if deps.python_sources(root):
                 names.add(deps.NAME_PIP_AUDIT)
         elif key == "tests":

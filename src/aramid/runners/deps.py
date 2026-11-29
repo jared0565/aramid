@@ -66,7 +66,7 @@ import tomllib
 from pathlib import Path
 
 from aramid import toolpath
-from aramid.detectors import detect_package_manager
+from aramid.detectors import detect_package_manager, nested_js_dirs
 from aramid.normalizer import RawFinding
 from aramid.runners.base import RunnerResult, ToolState, run_subprocess
 from aramid.runners._util import json_or_crashed, relativize
@@ -323,10 +323,22 @@ def _lockfile_path(root: Path, pm: str) -> Path | None:
 
 
 def run_js(ctx) -> RunnerResult:
-    pm = ctx.pkg_manager or detect_package_manager(ctx.root)
+    """The audit of a JS project at the repository root."""
+    return _audit_dir(ctx, ctx.root, ctx.pkg_manager or detect_package_manager(ctx.root))
+
+
+def _audit_dir(ctx, directory: Path, pm: str | None, *, bounded: bool = False) -> RunnerResult:
+    """One JS project's audit: `directory` holds the lockfile and is the
+    working directory; the cache stays under the repository's `.aramid/`.
+
+    `bounded` (subdirectory projects only): the launch gets no more time
+    than the gate has left, and none at all past the deadline. Several
+    directories are audited one after another, so without it the third slow
+    one would run on while the gate had already abandoned the runner. The
+    root audit is not bounded: it is one launch, as it always was."""
     if not pm or pm not in _JS_AUDIT_ARGV:
-        return RunnerResult("deps-js", ToolState.MISSING)
-    lockfile = _lockfile_path(ctx.root, pm)
+        return RunnerResult(_NO_MANAGER, ToolState.MISSING)
+    lockfile = _lockfile_path(directory, pm)
     if lockfile is None:
         return RunnerResult(pm, ToolState.MISSING)
 
@@ -341,7 +353,14 @@ def run_js(ctx) -> RunnerResult:
             # hide behind the cache -- it surfaces as an advisory WARN either way.
             return RunnerResult(pm, ToolState.OK, raw=cached)
 
-    result = _retried(lambda: _js_audit_once(pm, ctx.root))
+    timeout_s = TIMEOUT_S
+    deadline = getattr(ctx, "gate_deadline", None)
+    if bounded and deadline is not None:
+        timeout_s = min(TIMEOUT_S, deadline - time.monotonic())
+        if timeout_s <= 0:
+            return RunnerResult(pm, ToolState.TIMEOUT)
+
+    result = _retried(lambda: _js_audit_once(pm, directory, timeout_s))
     if result.state is ToolState.CRASHED:
         return _no_report(result, _audit_said(result.raw, result.stderr))
     if result.state is ToolState.OK:
@@ -349,9 +368,69 @@ def run_js(ctx) -> RunnerResult:
     return result
 
 
-def _js_audit_once(pm: str, root: Path) -> RunnerResult:
+# The result name of a JS project with no package manager aramid can audit.
+_NO_MANAGER = "deps-js"
+
+
+def js_dirs_of(ctx) -> tuple[str, ...]:
+    """The subdirectory JS projects of this run: what the gate computed, or
+    a fresh walk for a context built without it (`RunContext.js_dirs`)."""
+    dirs = getattr(ctx, "js_dirs", None)
+    return tuple(nested_js_dirs(ctx.root)) if dirs is None else tuple(dirs)
+
+
+def nested_js_managers(root: Path, js_dirs) -> dict[str, list[str]]:
+    """Package manager -> the subdirectory projects it audits, each sorted.
+    No directory is dropped: one whose manager cannot be named any more (its
+    lockfile went after discovery) is listed under `_NO_MANAGER`, which
+    audits nothing and reports MISSING."""
+    out: dict[str, list[str]] = {}
+    for d in sorted(js_dirs):
+        pm = detect_package_manager(root / d)
+        out.setdefault(pm if pm in _JS_AUDIT_ARGV else _NO_MANAGER, []).append(d)
+    return out
+
+
+def run_js_nested(ctx) -> list[RunnerResult]:
+    """The audits of every subdirectory JS project, one result per package
+    manager. The pipeline keys logs, skip streaks and `examined` by tool
+    name, so two directories on npm are ONE `npm` result carrying `parts`."""
+    results = []
+    for pm, dirs in sorted(nested_js_managers(ctx.root, js_dirs_of(ctx)).items()):
+        if pm == _NO_MANAGER:
+            parts = tuple((d, RunnerResult(_NO_MANAGER, ToolState.MISSING)) for d in dirs)
+        else:
+            parts = tuple((d, _audit_dir(ctx, ctx.root / d, pm, bounded=True)) for d in dirs)
+        results.append(_combined_parts(pm, parts))
+    return results
+
+
+def _combined_parts(tool: str, parts) -> RunnerResult:
+    """Report and degrade (operator decision 2026-11-29): the state is the
+    first directory's that is not OK, so one failed directory degrades the
+    tool and nothing is resolved on its word -- and `parse` still reads the
+    directories that did report, because a degraded tool does not block a
+    default push and a crash in one directory must not hide a critical
+    advisory in another. The reason names the directory."""
+    bad = next(((d, r) for d, r in parts if r.state is not ToolState.OK), None)
+    reason = None
+    if bad is not None:
+        d, r = bad
+        why = r.reason or (f"crashed (exit {r.returncode})"
+                           if r.state is ToolState.CRASHED else r.state.value)
+        reason = f"{d}: {why}"
+    return RunnerResult(
+        tool, bad[1].state if bad is not None else ToolState.OK,
+        raw="\n".join(f"== {d} ==\n{r.raw}" for d, r in parts),
+        stderr="\n".join(f"== {d} ==\n{r.stderr}" for d, r in parts if r.stderr),
+        duration_s=sum(r.duration_s for _, r in parts),
+        returncode=max((r.returncode for _, r in parts), default=0),
+        reason=reason, parts=parts)
+
+
+def _js_audit_once(pm: str, root: Path, timeout_s: float = TIMEOUT_S) -> RunnerResult:
     """One npm/pnpm/yarn audit, judged (see `_unless_no_report`)."""
-    ran = run_subprocess(_JS_AUDIT_ARGV[pm], root, TIMEOUT_S)
+    ran = run_subprocess(_JS_AUDIT_ARGV[pm], root, timeout_s)
     if pm == "yarn":
         return _unless_no_report(pm, ran, _ndjson_or_crashed(pm, ran, _OK_RETURNCODES),
                                  json_report=False)
@@ -809,7 +888,10 @@ def _run_combined(ctx, runners: list) -> RunnerResult:
     bundle results (see module docstring for why `.sub_results` rather than
     serializing into `.raw`). Generalizes the former python+js-only
     `_run_mixed` to any combination, now that a third ecosystem exists."""
-    results = [fn(ctx) for fn in runners]
+    return _bundle([fn(ctx) for fn in runners])
+
+
+def _bundle(results: list[RunnerResult]) -> RunnerResult:
     ok = any(r.state is ToolState.OK for r in results)
     combined = RunnerResult("deps", ToolState.OK if ok else ToolState.MISSING)
     combined.sub_results = results
@@ -830,6 +912,13 @@ def run(ctx) -> RunnerResult:
     if has_cargo:
         applicable.append(run_cargo)
 
+    # Subdirectory JS projects are additive: nothing above changes for a
+    # repo that has none (`js_dirs_of` is empty wherever package.json is at
+    # the root).
+    if js_dirs_of(ctx):
+        results = [fn(ctx) for fn in applicable] + run_js_nested(ctx)
+        return results[0] if len(results) == 1 else _bundle(results)
+
     if len(applicable) > 1:
         return _run_combined(ctx, applicable)
     if applicable:
@@ -838,6 +927,13 @@ def run(ctx) -> RunnerResult:
 
 
 def parse(result: RunnerResult, ctx) -> list[RawFinding]:
+    parts = getattr(result, "parts", None)
+    if parts is not None:
+        # Whatever the combined state: a directory that reported is read
+        # even when another failed (`_combined_parts`). A part that did not
+        # report parses to nothing, as any non-OK result does.
+        return [dataclasses.replace(f, file=f"{d}/{f.file}")
+                for d, part in parts for f in parse(part, ctx)]
     sub_results = getattr(result, "sub_results", None)
     if sub_results is not None:
         findings: list[RawFinding] = []

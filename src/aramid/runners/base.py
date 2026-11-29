@@ -211,6 +211,14 @@ class RunnerResult:
     # REPORTING ONLY: `pipeline._degraded_reasons` reads it for a CRASHED
     # result, nothing branches on it, and None keeps "crashed (exit N)".
     reason: str | None = None
+    # A dependency audit that ran in several subdirectory projects under one
+    # package manager: (posix directory, that directory's own result) pairs,
+    # in directory order. None everywhere else. The outer result is what the
+    # pipeline sees -- one tool name, OK only if every part is OK -- and
+    # `deps.parse` reads the parts, so a directory that reported still has
+    # its findings when another one failed (spec
+    # 2026-11-29-nested-js-gates-design, "report and degrade").
+    parts: "tuple[tuple[str, RunnerResult], ...] | None" = None
 
 @dataclass
 class RunContext:
