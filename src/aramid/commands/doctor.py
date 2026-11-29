@@ -603,6 +603,74 @@ def _cost_when_handed(files: str) -> str:
             f"gate refuses that push")
 
 
+def _nested_js_rows(root: Path) -> list[ToolStatus]:
+    """Rows for each JS project the gate audits below the root
+    (`detectors.nested_js_dirs`; spec 2026-11-29-nested-js-gates-design). None
+    in a repo with package.json at the root: its rows are the root's.
+
+    Per directory, a `js <dir>/` row for the dependency audit -- the package
+    manager its lockfile names and whether that resolves on PATH, which is
+    how the runner starts it -- and an `eslint <dir>/` row, only where the
+    directory itself holds a file eslint lints (the root row's rule): found,
+    named in package.json but not installed, or not named, which is a WARN
+    because nothing lints those files and only this row and the gate's
+    notice say so. A file inside a deeper gated directory is that
+    directory's, as it is for the runner.
+
+    Reported only, never the exit code, and nothing is started: `deps` and
+    eslint are not BLOCK-tier. One directory's failing probe costs its own
+    rows and no other's."""
+    try:
+        from aramid import detectors
+        dirs = detectors.nested_js_dirs(root)
+    except Exception:
+        return []
+    statuses: list[ToolStatus] = []
+    for d in dirs:
+        directory = root / d
+        manager = None
+        try:
+            manager = detectors.detect_package_manager(directory)
+            if manager in _JS_PACKAGE_MANAGERS:
+                resolved = toolpath.resolve(manager)
+                statuses.append(
+                    ToolStatus(f"js {d}/", True,
+                               detail=f"{manager} audit runs here at pre-push: {resolved}")
+                    if resolved is not None else
+                    ToolStatus(
+                        f"js {d}/", False,
+                        detail=f"{manager} not found on PATH -- this directory's "
+                               f"dependencies are NOT being audited. {_STACK_TOOL_COST}"))
+        except Exception:
+            continue
+        try:
+            deeper = [o for o in dirs if o.startswith(d + "/")]
+            own_js = any(
+                eslint_runner.lints(p.name)
+                and not any(p.relative_to(root).as_posix().startswith(o + "/") for o in deeper)
+                for p in detectors._iter_files(directory))
+            if not own_js:
+                continue
+            if not detectors.declares_eslint(directory):
+                statuses.append(ToolStatus(
+                    f"eslint {d}/", True, warn=True,
+                    detail=f"not declared in {d}/package.json, so JS/TS files here "
+                           f"are NOT linted"))
+                continue
+            binp = eslint_runner._eslint_bin(directory)
+            pm = manager if manager in _JS_PACKAGE_MANAGERS else "your package manager"
+            statuses.append(
+                ToolStatus(f"eslint {d}/", True, detail=str(binp)) if binp.exists() else
+                ToolStatus(
+                    f"eslint {d}/", False,
+                    detail=f"not found at {binp} -- JS/TS lint is NOT being checked in "
+                           f"this directory; the gate looks nowhere else, so install "
+                           f"eslint there with {pm}. {_cost_when_handed('JS/TS files')}"))
+        except Exception:
+            continue
+    return statuses
+
+
 def probe_stack_tools(root: Path) -> list[ToolStatus]:
     """Rows for eslint, tsc and mypy, each only where the gate selects it
     (spec 2026-11-26-doctor-stack-tool-rows; operator decision 2026-11-25).
@@ -650,6 +718,7 @@ def probe_stack_tools(root: Path) -> list[ToolStatus]:
                 detail=f"not found at {binp} -- JS/TS lint is NOT being checked on this "
                        f"repo; the gate looks nowhere else, so install eslint in this "
                        f"repo with {pm}. {_cost_when_handed('JS/TS files')}"))
+    statuses.extend(_nested_js_rows(root))
     try:
         tool = typecheck.dispatched(root)
         starved = tool == typecheck.NAME_TSC and typecheck.has_mypy_config(root)
