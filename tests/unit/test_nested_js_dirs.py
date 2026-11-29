@@ -1,0 +1,137 @@
+"""Which subdirectories aramid gates JavaScript in (spec
+2026-11-29-nested-js-gates-design): `detectors.nested_js_dirs`,
+`detectors.declares_eslint`, and the one place a gate computes them."""
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from aramid import config, detectors, pipeline, toolset
+from aramid.detectors import declares_eslint, nested_js_dirs
+from aramid.ledger import Ledger
+from aramid.models import Gate
+from aramid.runners.base import RunContext, RunnerResult, ToolState
+
+
+def _js(root: Path, rel: str, lock: str = "package-lock.json", pkg: str = "{}") -> Path:
+    d = root / rel
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "package.json").write_text(pkg, encoding="utf-8")
+    (d / lock).write_text("{}", encoding="utf-8")
+    return d
+
+
+def _cfg(root, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "_user_config_path", lambda: tmp_path / "no-user-config.toml")
+    return config.load_config(root)
+
+
+def test_a_rooted_repo_has_no_nested_js_dirs(tmp_path):
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    _js(tmp_path, "web")
+    assert nested_js_dirs(tmp_path) == []
+
+
+def test_unrooted_dirs_are_sorted_posix_and_need_a_lockfile(tmp_path):
+    _js(tmp_path, "web/worker")
+    _js(tmp_path, "api", lock="pnpm-lock.yaml")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "package.json").write_text("{}", encoding="utf-8")
+    assert nested_js_dirs(tmp_path) == ["api", "web/worker"]
+
+
+def test_vendored_and_dot_dirs_are_never_gated(tmp_path):
+    _js(tmp_path, "node_modules/x")
+    _js(tmp_path, ".cache/y")
+    _js(tmp_path, "build/z")
+    assert nested_js_dirs(tmp_path) == []
+
+
+def test_a_walk_the_caller_already_did_is_not_repeated(tmp_path, monkeypatch):
+    _js(tmp_path, "web")
+    found = detectors.detect_unrooted_stacks(tmp_path)
+    monkeypatch.setattr(detectors, "detect_unrooted_stacks",
+                        lambda root: pytest.fail("walked again"))
+    assert nested_js_dirs(tmp_path, found) == ["web"]
+    assert detectors.unrooted_stack_notices(tmp_path, {}) == []
+
+
+@pytest.mark.parametrize("pkg, want", [
+    ('{"devDependencies": {"eslint": "^9"}}', True),
+    ('{"dependencies": {"eslint": "^9"}}', True),
+    ('{"devDependencies": {"eslint-plugin-x": "1"}}', False),
+    ('{"devDependencies": ["eslint"]}', False),
+    ("{}", False),
+    ("{not json", True),
+    ('["a list"]', True),
+])
+def test_declares_eslint(tmp_path, pkg, want):
+    (tmp_path / "package.json").write_text(pkg, encoding="utf-8")
+    assert declares_eslint(tmp_path) is want
+
+
+def test_declares_eslint_is_false_with_no_package_json(tmp_path):
+    assert declares_eslint(tmp_path) is False
+
+
+def test_declares_eslint_reads_utf8_not_the_locale_code_page(tmp_path):
+    (tmp_path / "package.json").write_bytes(
+        '{"name": "café ☃", "devDependencies": {"eslint": "1"}}'.encode("utf-8"))
+    assert declares_eslint(tmp_path) is True
+
+
+def test_a_package_json_that_is_not_utf8_counts_as_declaring(tmp_path):
+    (tmp_path / "package.json").write_bytes(b'{"name": "caf\xe9"}')
+    assert declares_eslint(tmp_path) is True
+
+
+def test_the_toolset_carries_the_dirs(tmp_path, monkeypatch):
+    _js(tmp_path, "web")
+    assert toolset._build_ctx(tmp_path, _cfg(tmp_path, tmp_path, monkeypatch)).js_dirs == ("web",)
+
+
+def test_a_bare_run_context_has_no_computed_dirs(tmp_path):
+    assert RunContext(root=tmp_path).js_dirs is None
+
+
+def _git(root, *a):
+    subprocess.run(["git", *a], cwd=root, check=True, capture_output=True, text=True)
+
+
+def test_a_gate_walks_the_tree_for_unrooted_stacks_once_and_carries_the_dirs(tmp_path, monkeypatch):
+    root = tmp_path / "r"
+    root.mkdir()
+    _git(root, "init", "-b", "main")
+    _git(root, "config", "user.email", "t@t")
+    _git(root, "config", "user.name", "t")
+    _js(root, "web")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-m", "initial")
+    cfg = _cfg(root, tmp_path, monkeypatch)
+
+    seen = []
+
+    def run(ctx):
+        seen.append(ctx.js_dirs)
+        return RunnerResult("fake", ToolState.OK)
+
+    from types import SimpleNamespace
+    monkeypatch.setitem(pipeline.RUNNERS, "fake",
+                        SimpleNamespace(run=run, parse=lambda result, ctx: []))
+    monkeypatch.setitem(pipeline.GATE_RUNNER_KEYS, Gate.PRE_COMMIT, ["fake"])
+
+    walks = []
+    real = detectors.detect_unrooted_stacks
+
+    def counted(r):
+        walks.append(r)
+        return real(r)
+
+    monkeypatch.setattr(detectors, "detect_unrooted_stacks", counted)
+    monkeypatch.setattr(pipeline, "detect_unrooted_stacks", counted, raising=False)
+
+    pipeline.run_gate(root, Gate.PRE_COMMIT, "staged", cfg, Ledger(tmp_path / "ledger.db"),
+                      run_id="run-walk")
+
+    assert seen == [("web",)]
+    assert len(walks) == 1

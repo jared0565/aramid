@@ -236,13 +236,62 @@ def detect_unrooted_stacks(root: Path) -> dict[str, list[str]]:
     return {name: sorted(dirs) for name, dirs in sorted(found.items())}
 
 
-def unrooted_stack_notices(root: Path) -> list[str]:
+def nested_js_dirs(root: Path, found: dict[str, list[str]] | None = None) -> list[str]:
+    """The subdirectories aramid gates JavaScript in: sorted posix paths
+    relative to `root`, each holding a package.json with a lockfile beside
+    it. THE predicate for the dependency audit and eslint below the root
+    (spec 2026-11-29-nested-js-gates-design) -- the gate, the expected-tool
+    names and doctor all read this one answer.
+
+    Empty when package.json is at the root: that repo is gated at the root,
+    exactly as before, whatever lies below it. `found` is a
+    `detect_unrooted_stacks(root)` result the caller already has, so a gate
+    walks the tree once for this and for the notices."""
+    if (root / "package.json").exists():
+        return []
+    if found is None:
+        found = detect_unrooted_stacks(root)
+    return list(found.get("js", []))
+
+
+def declares_eslint(directory: Path) -> bool:
+    """Whether `directory`/package.json names eslint in `dependencies` or
+    `devDependencies` -- the rule for linting a subdirectory project.
+
+    Failure direction, chosen: a package.json that cannot be read or parsed
+    counts as DECLARING it. The directory is then expected to have an eslint,
+    so the fault shows as a missing or failing tool; reading it as "not
+    declared" would leave the directory quietly unlinted. No package.json at
+    all is not a JS project and declares nothing."""
+    path = directory / "package.json"
+    if not path.exists():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):   # UnicodeDecodeError is a ValueError
+        return True
+    if not isinstance(data, dict):
+        return True
+    for key in ("dependencies", "devDependencies"):
+        section = data.get(key)
+        if isinstance(section, dict) and "eslint" in section:
+            return True
+    return False
+
+
+def unrooted_stack_notices(root: Path,
+                           found: dict[str, list[str]] | None = None) -> list[str]:
     """One operator-facing line per ungated stack. Phrased as what aramid is
     NOT doing, never as an accusation that the layout is wrong -- a
     subdirectory crate is a perfectly ordinary way to organize a repo, and
-    the actionable fact is simply that these gates are not covering it."""
+    the actionable fact is simply that these gates are not covering it.
+
+    `found`: a `detect_unrooted_stacks(root)` result the caller already has
+    (see `nested_js_dirs`); None walks."""
     notices = []
-    for stack, dirs in detect_unrooted_stacks(root).items():
+    if found is None:
+        found = detect_unrooted_stacks(root)
+    for stack, dirs in found.items():
         shown = ", ".join(f"{d}/" for d in dirs[:_MAX_DIRS_SHOWN])
         if len(dirs) > _MAX_DIRS_SHOWN:
             shown += f" (+{len(dirs) - _MAX_DIRS_SHOWN} more)"

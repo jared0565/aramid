@@ -15,7 +15,8 @@ from pathlib import Path
 
 from aramid import config as config_mod
 from aramid import pipeline
-from aramid.detectors import detect_package_manager, detect_stacks, detect_tests
+from aramid.detectors import (detect_package_manager, detect_stacks, detect_tests,
+                              nested_js_dirs)
 from aramid.runners import clippy, deps, eslint, inline, ruff, typecheck
 from aramid.runners import tests as tests_runner
 from aramid.runners.base import RunContext
@@ -64,18 +65,22 @@ PRODUCER_TOOL_NAMES = frozenset({
 })
 
 
-def _build_ctx(root: Path, cfg) -> RunContext:
+def _build_ctx(root: Path, cfg, js_dirs: tuple[str, ...] | None = None) -> RunContext:
     """A RunContext built directly from config/filesystem state, with no
     gate run -- mirrors the subset of aramid.pipeline.run_gate's own
     RunContext construction (pipeline.py:465-474) that pipeline._is_applicable
     actually reads: stacks, pkg_manager, and the [tests] trio. Fields
     _is_applicable never reads (files, rng, gate_deadline, ...) are left at
-    their RunContext defaults."""
+    their RunContext defaults.
+
+    `js_dirs`: what a caller that already walked for them (run_gate) carries
+    on its own ctx; None walks here."""
     tests_cfg = cfg.tests if isinstance(cfg.tests, dict) else {}
     return RunContext(
         root=root,
         pkg_manager=detect_package_manager(root),
         stacks=detect_stacks(root, root),
+        js_dirs=tuple(nested_js_dirs(root)) if js_dirs is None else tuple(js_dirs),
         test_command=config_mod.effective_test_command(cfg),
         tests_enabled=tests_cfg.get("enabled", True),
         detected_tests=detect_tests(root),
@@ -84,7 +89,7 @@ def _build_ctx(root: Path, cfg) -> RunContext:
     )
 
 
-def selected_tool_names(root: Path, cfg) -> set[str]:
+def selected_tool_names(root: Path, cfg, js_dirs: tuple[str, ...] | None = None) -> set[str]:
     """Which tool names this repo would produce findings under, right now.
     Reuses pipeline._is_applicable's own rules, unioned across EVERY gate's
     key list, so a tool that runs at any gate counts. (Since FN-32 every
@@ -103,7 +108,7 @@ def selected_tool_names(root: Path, cfg) -> set[str]:
     so mark-unreachable will refuse to retire it. Fails toward refusing to
     retire, which is the safe direction.
     """
-    ctx = _build_ctx(root, cfg)
+    ctx = _build_ctx(root, cfg, js_dirs)
     # Read through the module at call time, never bound by name at import: a
     # table swapped while this module was first imported would otherwise stay
     # here for the whole process (test_toolset.py's live-gate-table test).
@@ -111,7 +116,8 @@ def selected_tool_names(root: Path, cfg) -> set[str]:
     return _expand_keys(all_keys, root, ctx)
 
 
-def expected_tool_names(root: Path, cfg, gate) -> set[str]:
+def expected_tool_names(root: Path, cfg, gate,
+                        js_dirs: tuple[str, ...] | None = None) -> set[str]:
     """Which tool names THIS GATE should produce findings under, right now.
 
     `selected_tool_names` above answers the same question unioned across every
@@ -135,7 +141,7 @@ def expected_tool_names(root: Path, cfg, gate) -> set[str]:
     recorded labels would report a perfectly healthy suite run as skipped
     forever, which is a worse failure than the blind spot it replaces.
     """
-    ctx = _build_ctx(root, cfg)
+    ctx = _build_ctx(root, cfg, js_dirs)
     keys = set(pipeline.GATE_RUNNER_KEYS.get(gate, ()))
     # `_expand_keys` adds the literal key "tests" beside the suite's label
     # (T-8 GC5: `selected_tool_names` must keep a still-configured test

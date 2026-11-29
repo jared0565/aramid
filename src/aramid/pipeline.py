@@ -34,6 +34,7 @@ from aramid import progress as progress_mod
 from aramid import pushrefs
 from aramid import review as review_mod
 from aramid.detectors import (detect_package_manager, detect_stacks, detect_tests,
+                              detect_unrooted_stacks, nested_js_dirs,
                               unrooted_stack_notices)
 from aramid.fingerprint import normalize_path
 from aramid import ledger as ledger_mod
@@ -1135,7 +1136,11 @@ def run_gate(root: Path, gate: Gate, mode: str, cfg: config_mod.Config, ledger: 
     # docstring gives for detect_package_manager/detect_stacks below: this
     # walk must count against the budget, never be free relative to it.
     detected_tests = detect_tests(root)
+    # One walk for both the JS directories gated below the root and the
+    # "not gated" notices, after the deadline's origin for the same reason.
+    unrooted = detect_unrooted_stacks(root)
     ctx = RunContext(root=root, files=files, rng=rng,
+                      js_dirs=tuple(nested_js_dirs(root, unrooted)),
                       pkg_manager=detect_package_manager(root),
                       stacks=detect_stacks(root, root),
                       extra_semgrep_configs=extra_configs,
@@ -1168,11 +1173,12 @@ def run_gate(root: Path, gate: Gate, mode: str, cfg: config_mod.Config, ledger: 
     # 3. run concurrently under the gate's wall-clock budget.
     # Both notice sources answer the same question -- "is this gate reporting
     # nothing because there is nothing, or because it never ran?" -- so they
-    # print together, before any runner does. unrooted_stack_notices walks,
-    # and does so AFTER gate_deadline is captured for the same single-origin
-    # reason detect_tests does: the walk must count against the budget.
+    # print together, before any runner does. The walk behind
+    # unrooted_stack_notices was done above, AFTER gate_deadline is captured
+    # for the same single-origin reason detect_tests is: it must count
+    # against the budget.
     for notice in (_tests_config_notices(gate, ctx, budget_s)
-                   + unrooted_stack_notices(root)):
+                   + unrooted_stack_notices(root, unrooted)):
         print(notice, file=sys.stderr)
     results = _run_selected(selected, ctx, budget_s)
     flat_results = _flatten(results)
@@ -1249,7 +1255,7 @@ def run_gate(root: Path, gate: Gate, mode: str, cfg: config_mod.Config, ledger: 
     # it here at module scope would be circular (mirrors ledger.compact()'s
     # identical fix for the queue.py/ledger.py cycle, ledger.py:155).
     from aramid import toolset
-    selected_tools = toolset.selected_tool_names(root, cfg)
+    selected_tools = toolset.selected_tool_names(root, cfg, ctx.js_dirs)
     # `root=` opts this run into resolving findings whose file has LEFT the
     # repo. Deliberately passed here and nowhere else: init._scan_history
     # records historical gitleaks findings whose paths belong to old commits
@@ -1261,7 +1267,7 @@ def run_gate(root: Path, gate: Gate, mode: str, cfg: config_mod.Config, ledger: 
     # the config as it was. Never raises -- a diagnostic that takes down the
     # gate is worse than one that degrades to the older, blinder rule.
     try:
-        expected_tools = toolset.expected_tool_names(root, cfg, gate)
+        expected_tools = toolset.expected_tool_names(root, cfg, gate, ctx.js_dirs)
     except Exception:
         expected_tools = None
     # Drift: every certified ref re-resolved AFTER the last runner returned

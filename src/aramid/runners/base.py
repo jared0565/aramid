@@ -351,6 +351,14 @@ class RunContext:
       (`runners.semgrep.limit_args`), interop round 326: semgrep's own
       defaults let semgrep-core be killed for memory on a many-core machine.
       Set by run_gate only; the default `()` is semgrep's own defaults.
+    js_dirs: the subdirectories JavaScript is gated in
+      (`detectors.nested_js_dirs`): posix paths relative to root, empty when
+      package.json is at the root. Computed once by run_gate and by
+      toolset._build_ctx so the gate, the expected-tool names and both JS
+      runners read one answer from one walk. `None` is "not computed here",
+      the `detected_tests` convention: a reader falls back to a fresh
+      `nested_js_dirs(ctx.root)`. Additive: every existing construction
+      site is valid unchanged.
     """
     root: Path
     files: list[str] = field(default_factory=list)
@@ -370,6 +378,7 @@ class RunContext:
     inline_pass: bool = False
     ruff_block_rules: tuple[str, ...] = ()
     semgrep_limits: tuple[str, ...] = ()
+    js_dirs: tuple[str, ...] | None = None
 
 _WIN = sys.platform == "win32"
 _POST_KILL_DRAIN_S = 5.0   # cap on the post-_kill_tree reap wait (test seam)
