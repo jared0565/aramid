@@ -627,48 +627,59 @@ def _nested_js_rows(root: Path) -> list[ToolStatus]:
         return []
     statuses: list[ToolStatus] = []
     for d in dirs:
-        directory = root / d
-        manager = None
-        try:
-            manager = detectors.detect_package_manager(directory)
-            if manager in _JS_PACKAGE_MANAGERS:
-                resolved = toolpath.resolve(manager)
-                statuses.append(
-                    ToolStatus(f"js {d}/", True,
-                               detail=f"{manager} audit runs here at pre-push: {resolved}")
-                    if resolved is not None else
-                    ToolStatus(
-                        f"js {d}/", False,
-                        detail=f"{manager} not found on PATH -- this directory's "
-                               f"dependencies are NOT being audited. {_STACK_TOOL_COST}"))
-        except Exception:
-            continue
-        try:
-            deeper = [o for o in dirs if o.startswith(d + "/")]
-            own_js = any(
-                eslint_runner.lints(p.name)
-                and not any(p.relative_to(root).as_posix().startswith(o + "/") for o in deeper)
-                for p in detectors._iter_files(directory))
-            if not own_js:
-                continue
-            if not detectors.declares_eslint(directory):
-                statuses.append(ToolStatus(
-                    f"eslint {d}/", True, warn=True,
-                    detail=f"not declared in {d}/package.json, so JS/TS files here "
-                           f"are NOT linted"))
-                continue
-            binp = eslint_runner._eslint_bin(directory)
-            pm = manager if manager in _JS_PACKAGE_MANAGERS else "your package manager"
-            statuses.append(
-                ToolStatus(f"eslint {d}/", True, detail=str(binp)) if binp.exists() else
-                ToolStatus(
-                    f"eslint {d}/", False,
-                    detail=f"not found at {binp} -- JS/TS lint is NOT being checked in "
-                           f"this directory; the gate looks nowhere else, so install "
-                           f"eslint there with {pm}. {_cost_when_handed('JS/TS files')}"))
-        except Exception:
-            continue
+        manager, rows = _probed(lambda d=d: _js_audit_row(root, d), (None, []))
+        statuses.extend(rows)
+        statuses.extend(_probed(lambda d=d, m=manager: _js_eslint_row(root, d, dirs, m), []))
     return statuses
+
+
+def _probed(probe, on_failure):
+    """`probe()`, or `on_failure` when it cannot read the repo: a probe that
+    fails reports nothing for its own rows (`probe_stack_tools`' rule)."""
+    try:
+        return probe()
+    except Exception:
+        return on_failure
+
+
+def _js_audit_row(root: Path, d: str) -> tuple[str | None, list[ToolStatus]]:
+    from aramid import detectors
+    manager = detectors.detect_package_manager(root / d)
+    if manager not in _JS_PACKAGE_MANAGERS:
+        return manager, []
+    resolved = toolpath.resolve(manager)
+    if resolved is not None:
+        return manager, [ToolStatus(
+            f"js {d}/", True, detail=f"{manager} audit runs here at pre-push: {resolved}")]
+    return manager, [ToolStatus(
+        f"js {d}/", False,
+        detail=f"{manager} not found on PATH -- this directory's dependencies are NOT "
+               f"being audited. {_STACK_TOOL_COST}")]
+
+
+def _js_eslint_row(root: Path, d: str, dirs: list[str], manager: str | None) -> list[ToolStatus]:
+    from aramid import detectors
+    directory = root / d
+    deeper = [o for o in dirs if o.startswith(d + "/")]
+    own_js = any(
+        eslint_runner.lints(p.name)
+        and not any(p.relative_to(root).as_posix().startswith(o + "/") for o in deeper)
+        for p in detectors._iter_files(directory))
+    if not own_js:
+        return []
+    if not detectors.declares_eslint(directory):
+        return [ToolStatus(
+            f"eslint {d}/", True, warn=True,
+            detail=f"not declared in {d}/package.json, so JS/TS files here are NOT linted")]
+    binp = eslint_runner._eslint_bin(directory)
+    if binp.exists():
+        return [ToolStatus(f"eslint {d}/", True, detail=str(binp))]
+    pm = manager if manager in _JS_PACKAGE_MANAGERS else "your package manager"
+    return [ToolStatus(
+        f"eslint {d}/", False,
+        detail=f"not found at {binp} -- JS/TS lint is NOT being checked in this "
+               f"directory; the gate looks nowhere else, so install eslint there with "
+               f"{pm}. {_cost_when_handed('JS/TS files')}")]
 
 
 def probe_stack_tools(root: Path) -> list[ToolStatus]:

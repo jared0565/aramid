@@ -12,6 +12,30 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Changed: **JavaScript below the repository root is now gated, and the first push after upgrading can block on what that finds.**
+  Until now the JS gates ran only where a `package.json` sat at the
+  repository root; a repo with its JavaScript in subdirectories got a
+  notice and no dependency audit (interop round 333, Bytes-Web). Now,
+  with no `package.json` at the root, aramid gates every subdirectory
+  that holds a `package.json` with a lockfile beside it. Nothing is
+  configured. At pre-push `npm`/`pnpm`/`yarn audit` runs in each one and
+  a finding names `<dir>/<lockfile>`. eslint runs in a directory only if
+  its own `package.json` names `eslint`, with that directory's
+  `node_modules/.bin/eslint`. **What to expect on upgrade:** such a repo
+  gets the audit findings it never had. A critical advisory blocks, and
+  a new warning blocks that one push, as any new warning does; fix it or
+  accept it with `aramid override`. A package manager that is not on the
+  hook's `PATH`, or an audit that cannot reach the registry, shows as a
+  degraded tool and a skip streak. If one directory's audit fails, the
+  tool is degraded with the directory named, and the other directories'
+  findings are still reported and still block. The "js gates are NOT
+  running for this repo" notice is replaced by one that names the gated
+  directories eslint does not run in (`aramid: js: eslint is NOT running
+  under <dir>/ ...`). `aramid doctor` prints a row per directory. There
+  is no setting to leave a directory out. A repo with a `package.json`
+  at the root is unchanged. Not covered below the root: `npm test`, JS
+  mutation and `tsc`.
+
 ## [0.21.1] — 2026-11-29
 
 - Changed: **a linked worktree's first pre-push is judged against its main

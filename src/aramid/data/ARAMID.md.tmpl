@@ -194,6 +194,21 @@ clean without ever running it. aramid prints a stderr notice whenever a
 gate that runs the tests recognizes no suite -- if you see it, set `[tests].command`
 to point aramid at your suite explicitly.
 
+**JavaScript below the repository root?** With a `package.json` at the
+root, the JS gates run there and nowhere else. With none, aramid gates
+every subdirectory that holds a `package.json` with a lockfile beside it
+(`package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`): the dependency
+audit runs in each one at pre-push, and a finding names
+`<dir>/<lockfile>`. eslint runs in such a directory only if its own
+`package.json` names `eslint` in `dependencies` or `devDependencies`,
+using that directory's `node_modules/.bin/eslint`; where it does not, the
+gate prints `aramid: js: eslint is NOT running under <dir>/ ...` and those
+files are not linted. If one directory's audit fails, the tool shows as
+degraded and names the directory, and the other directories' findings are
+still reported. There is no setting to leave a directory out. `npm test`
+and JS mutation are not run per directory: use `[tests].command`.
+`aramid doctor` prints a row per directory.
+
 **Dual-stack repo?** If this repo has both a real Python test file
 (`test_*.py`, `*_test.py`, or `conftest.py`) and a `package.json`
 `scripts.test` entry, aramid runs **both** suites at pre-push and blocks
