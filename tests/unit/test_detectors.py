@@ -428,9 +428,22 @@ def test_every_tool_named_in_a_notice_is_a_real_runner():
 
 
 def test_every_root_gated_stack_has_help_text():
-    """A stack added to one table and not the other would KeyError inside
-    the notice loop -- i.e. crash the gate, from a detector."""
-    assert set(detectors._ROOT_GATED_STACKS) == set(detectors._ROOT_GATED_HELP)
+    """A stack added to one table and not the other would once KeyError
+    inside the notice loop -- i.e. crash the gate, from a detector. The loop
+    now skips a stack with no help, so the risk is the quiet one: a stack
+    that is found below the root, is NOT gated there, and says nothing. js
+    is the only stack allowed no help text, because it is the only one
+    gated where it is found (`nested_js_dirs`, 2026-11-29)."""
+    assert set(detectors._ROOT_GATED_HELP) <= set(detectors._ROOT_GATED_STACKS)
+    assert set(detectors._ROOT_GATED_STACKS) - set(detectors._ROOT_GATED_HELP) == {"js"}
+
+
+def test_a_stack_with_no_help_text_gets_no_notice_and_no_crash(tmp_path):
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "web" / "package-lock.json").write_text("{}", encoding="utf-8")
+    assert detectors.detect_unrooted_stacks(tmp_path) == {"js": ["web"]}
+    assert detectors.unrooted_stack_notices(tmp_path) == []
 
 
 # --- cargo / go test kinds --------------------------------------------------

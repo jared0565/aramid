@@ -45,6 +45,7 @@ from aramid import gitutil, hooks, policy, redact
 from aramid.commands import doctor as doctor_mod
 from aramid.commands.doctor import cmd_doctor
 from aramid.detectors import (detect_package_manager, detect_stacks, nested_git_dirs,
+                              nested_js_dirs, unlinted_js_notices,
                               unrooted_stack_notices)
 from aramid.ledger import Ledger
 from aramid.models import Gate
@@ -601,7 +602,8 @@ def _init_one(target: Path) -> int:
     # aramid.toml were both just written from the same incomplete set.
     # A fresh init therefore says this twice (once during the baseline gate);
     # accepted, in exchange for a single shared string that cannot drift.
-    for notice in unrooted_stack_notices(root):
+    for notice in unrooted_stack_notices(root) + unlinted_js_notices(
+            root, nested_js_dirs(root)):
         print(notice, file=sys.stderr)
     # Row e46090: armed, but whether a gate another tool's hook runs still
     # blocks is that hook's doing. A warning: the exit is unchanged.

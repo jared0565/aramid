@@ -188,15 +188,16 @@ _ROOT_GATED_STACKS: dict[str, tuple[str, tuple[str, ...]]] = {
 # tests gate ran nothing -- and kept a second ledger (round 333, bytes-web
 # on 0.20.11). Every command now works on the repository root from any
 # subdirectory (`cli._repo_root_of`, operator 2026-11-24), so neither stack
-# is offered a subdirectory run, and js is told plainly it is not gated.
+# is offered a subdirectory run, and js was told plainly it is not gated.
+#
+# js left this table on 2026-11-29: a JS project below the root is gated
+# where it is (`nested_js_dirs`), so "NOT running for this repo" is no
+# longer true of it. What can still be unchecked there is eslint, and
+# `unlinted_js_notices` says so. A stack with no entry here gets no notice.
 _ROOT_GATED_HELP = {
     "rust": ("clippy, cargo-audit",
              "Add a root Cargo.toml declaring a [workspace] over these "
              "crates."),
-    "js": ("eslint, npm/pnpm/yarn",
-           "aramid has no setting that runs them in a subdirectory, and a "
-           "command started inside one works on the repository root, so that "
-           "subdirectory is not gated."),
 }
 
 _MAX_DIRS_SHOWN = 3
@@ -292,9 +293,9 @@ def unrooted_stack_notices(root: Path,
     if found is None:
         found = detect_unrooted_stacks(root)
     for stack, dirs in found.items():
-        shown = ", ".join(f"{d}/" for d in dirs[:_MAX_DIRS_SHOWN])
-        if len(dirs) > _MAX_DIRS_SHOWN:
-            shown += f" (+{len(dirs) - _MAX_DIRS_SHOWN} more)"
+        if stack not in _ROOT_GATED_HELP:
+            continue
+        shown = _shown(dirs)
         marker = _ROOT_GATED_STACKS[stack][0]
         tools, remedy = _ROOT_GATED_HELP[stack]
         notices.append(
@@ -304,6 +305,32 @@ def unrooted_stack_notices(root: Path,
             f"clean {stack} result here means 'not checked', not 'no "
             f"findings'. {remedy}")
     return notices
+
+
+def _shown(dirs) -> str:
+    shown = ", ".join(f"{d}/" for d in dirs[:_MAX_DIRS_SHOWN])
+    if len(dirs) > _MAX_DIRS_SHOWN:
+        shown += f" (+{len(dirs) - _MAX_DIRS_SHOWN} more)"
+    return shown
+
+
+def unlinted_js_notices(root: Path, js_dirs) -> list[str]:
+    """At most one line: the gated JS directories eslint does NOT run in,
+    because their package.json does not name it (`declares_eslint`).
+
+    The line that replaced the js "NOT running for this repo" notice. The
+    dependency audit covers these directories now; eslint covers only the
+    ones that chose it, and a gate that said nothing about the rest would
+    read as "no findings" where it means "not checked" -- the failure the
+    old notice existed to prevent. `js_dirs` is `nested_js_dirs(root)`, as
+    the caller already has it."""
+    quiet = [d for d in js_dirs if not declares_eslint(root / d)]
+    if not quiet:
+        return []
+    return [f"aramid: js: eslint is NOT running under {_shown(quiet)} -- package.json "
+            f"there does not name eslint, so JS/TS files in it are not linted. A clean "
+            f"eslint result here means 'not checked', not 'no findings'. The dependency "
+            f"audit does run there."]
 
 
 def nested_git_dirs(root: Path) -> list[Path]:

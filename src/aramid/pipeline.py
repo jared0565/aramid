@@ -35,7 +35,7 @@ from aramid import pushrefs
 from aramid import review as review_mod
 from aramid.detectors import (detect_package_manager, detect_stacks, detect_tests,
                               detect_unrooted_stacks, nested_js_dirs,
-                              unrooted_stack_notices)
+                              unlinted_js_notices, unrooted_stack_notices)
 from aramid.fingerprint import normalize_path
 from aramid import ledger as ledger_mod
 from aramid.ledger import Ledger
@@ -1182,7 +1182,8 @@ def run_gate(root: Path, gate: Gate, mode: str, cfg: config_mod.Config, ledger: 
     # for the same single-origin reason detect_tests is: it must count
     # against the budget.
     for notice in (_tests_config_notices(gate, ctx, budget_s)
-                   + unrooted_stack_notices(root, unrooted)):
+                   + unrooted_stack_notices(root, unrooted)
+                   + unlinted_js_notices(root, ctx.js_dirs)):
         print(notice, file=sys.stderr)
     results = _run_selected(selected, ctx, budget_s)
     flat_results = _flatten(results)

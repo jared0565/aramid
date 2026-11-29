@@ -19,12 +19,13 @@ from aramid.ledger import Ledger
 from aramid.models import Gate
 from aramid.runners.base import RunnerResult, ToolState
 
+# Since 2026-11-29 a JS project below the root is gated where it is (spec
+# 2026-11-29-nested-js-gates-design), so the "js gates are NOT running" line
+# is gone. What is left to say is where eslint does not run.
 JS_LINE = (
-    "aramid: js: found package.json under app/ but none at the repository root -- "
-    "aramid's js gates (eslint, npm/pnpm/yarn) are NOT running for this repo, because "
-    "they execute from the root. A clean js result here means 'not checked', not 'no "
-    "findings'. aramid has no setting that runs them in a subdirectory, and a command "
-    "started inside one works on the repository root, so that subdirectory is not gated.")
+    "aramid: js: eslint is NOT running under app/ -- package.json there does not name "
+    "eslint, so JS/TS files in it are not linted. A clean eslint result here means "
+    "'not checked', not 'no findings'. The dependency audit does run there.")
 
 RUST_LINE = (
     "aramid: rust: found Cargo.toml under crate/ but none at the repository root -- "
@@ -49,9 +50,10 @@ def _repo(tmp_path):
     return r
 
 
-def test_the_js_notice_says_the_subdirectory_is_not_gated(tmp_path):
+def test_the_js_notice_says_where_eslint_does_not_run(tmp_path):
     r = _repo(tmp_path)
-    assert detectors.unrooted_stack_notices(r) == [JS_LINE]
+    assert detectors.unrooted_stack_notices(r) == []
+    assert detectors.unlinted_js_notices(r, detectors.nested_js_dirs(r)) == [JS_LINE]
 
 
 def test_the_rust_notice_offers_only_the_workspace(tmp_path):
