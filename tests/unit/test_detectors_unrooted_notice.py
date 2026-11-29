@@ -76,9 +76,12 @@ class _Recorder:
 
 def test_the_pipeline_runs_the_js_gates_from_whatever_root_it_is_given(
         tmp_path, monkeypatch):
-    """The pipeline itself is unchanged: the CLI chooses the root it gets
-    (`cli._repo_root_of`). The CONTROL: from the root, no js runner is
-    chosen."""
+    """The CLI chooses the root the pipeline gets (`cli._repo_root_of`).
+    From `app/` both js runners are chosen, as ever. From the repository
+    root the dependency audit is chosen too, since 2026-11-29: `app/` is a
+    JS project below the root (spec 2026-11-29-nested-js-gates-design).
+    eslint is not, because `app/package.json` does not name it. Until then
+    this test's control was "from the root, no js runner is chosen"."""
     r = _repo(tmp_path)
     monkeypatch.setattr(config, "_user_config_path", lambda: tmp_path / "no-user-config.toml")
     seen: list = []
@@ -91,8 +94,8 @@ def test_the_pipeline_runs_the_js_gates_from_whatever_root_it_is_given(
                           Ledger(tmp_path / f"{where.name}.db"), run_id=f"g-{where.name}")
 
     app = (r / "app").resolve()
-    assert sorted((label, root.resolve()) for label, root in seen) == [
-        ("deps", app), ("eslint", app)]
+    assert sorted((label, root.resolve()) for label, root in seen) == sorted([
+        ("deps", r.resolve()), ("deps", app), ("eslint", app)])
 
 
 def test_init_help_says_what_discover_does(capsys):

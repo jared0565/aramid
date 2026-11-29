@@ -10,6 +10,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+from aramid.detectors import declares_eslint, nested_js_dirs
 from aramid.normalizer import RawFinding
 from aramid.runners.base import (CMD_EXE_LINE_LIMIT, RunnerResult, ToolState, batches,
                                  run_subprocess)
@@ -43,6 +44,52 @@ def lints(name: str) -> bool:
 
 def _js_files(ctx) -> list[str]:
     return [f for f in ctx.files if lints(f)]
+
+
+def lint_dirs(ctx) -> list[str]:
+    """Where eslint lints, as posix paths relative to the root. THE rule,
+    for `run`, `pipeline._is_applicable` and doctor.
+
+    `["."]` on the `js` stack -- package.json at the root, the rule this
+    adapter always had. Otherwise the subdirectory JS projects
+    (`detectors.nested_js_dirs`) whose own package.json names eslint
+    (`detectors.declares_eslint`): one that does not has not chosen eslint,
+    and reporting it MISSING there would be a skip streak for a tool the
+    project never had (spec 2026-11-29-nested-js-gates-design). The gate
+    says which directories those are (`detectors.unlinted_js_notices`)."""
+    if "js" in ctx.stacks:
+        return ["."]
+    dirs = getattr(ctx, "js_dirs", None)
+    if dirs is None:
+        dirs = nested_js_dirs(ctx.root)
+    return [d for d in dirs if declares_eslint(ctx.root / d)]
+
+
+def _groups(ctx) -> list[tuple[Path, list[str]]]:
+    """(working directory, its files relative to it), for each directory of
+    `lint_dirs` that has a JS/TS file in scope. A file belongs to the
+    DEEPEST directory containing it, matched on a path boundary (`web/` is
+    not `web-old/`), so each is linted once, under the config nearest it. A
+    file in none of them is in no group.
+
+    With nowhere named by `lint_dirs` the root is used, which is what `run`
+    did before subdirectory projects existed: it never read the stack (the
+    pipeline's `_is_applicable` decides whether it is called at all), and a
+    context built without one must still lint from the root."""
+    dirs = lint_dirs(ctx) or ["."]
+    by_dir: dict[str, list[str]] = {}
+    for f in _js_files(ctx):
+        posix = f.replace("\\", "/")
+        home = None
+        for d in dirs:
+            inside = d == "." or posix.startswith(d + "/")
+            if inside and (home is None or home == "." or (d != "." and len(d) > len(home))):
+                home = d
+        if home is None:
+            continue
+        by_dir.setdefault(home, []).append(f if home == "." else posix[len(home) + 1:])
+    return [(ctx.root if d == "." else ctx.root / d, by_dir[d])
+            for d in dirs if d in by_dir]
 
 
 def _eslint_bin(root: Path) -> Path:
@@ -153,22 +200,34 @@ def run(ctx) -> RunnerResult:
         # eslint -- e.g. `.vue`/`.svelte`/`.astro`, which a repo's eslint
         # config may well lint but `_JS_SUFFIXES` does not list.
         return RunnerResult(NAME, ToolState.OK, raw="[]", examined=frozenset())
-    binp = _eslint_bin(ctx.root)
-    if not binp.exists():
-        return RunnerResult(NAME, ToolState.MISSING, examined=frozenset())
-    prefix = [str(binp), "-f", "json"]
+    groups = _groups(ctx)
+    if not groups:
+        # JS/TS in scope, none of it inside a directory eslint lints (only
+        # possible with subdirectory projects): eslint did not run, and
+        # vouches for nothing -- the same answer as no JS/TS at all.
+        return RunnerResult(NAME, ToolState.OK, raw="[]", examined=frozenset())
+    # Every group's binary is looked for before any is started: a directory
+    # that declares eslint and has none installed is MISSING for the run,
+    # whatever the others would have said.
+    for directory, _ in groups:
+        if not _eslint_bin(directory).exists():
+            return RunnerResult(NAME, ToolState.MISSING, examined=frozenset())
     outs = []
-    for batch in _batches(prefix, files, _line_budget(binp)):
-        out = _judge(run_subprocess([*prefix, *batch], ctx.root, TIMEOUT_S))
-        # Every degraded result vouches for nothing, matching the ruff adapter.
-        # aramid.pipeline only reads `examined` off OK results today, so this is
-        # defense in depth rather than a live path -- but "eslint timed out" must
-        # never be one refactor away from "eslint approved the whole gate scope".
-        # One degraded batch degrades the run: a partial OK would vouch for the
-        # batches that ran and say nothing of the rest.
-        if out.state is not ToolState.OK:
-            return replace(out, examined=frozenset())
-        outs.append(out)
+    for directory, group_files in groups:
+        binp = _eslint_bin(directory)
+        prefix = [str(binp), "-f", "json"]
+        for batch in _batches(prefix, group_files, _line_budget(binp)):
+            out = _judge(run_subprocess([*prefix, *batch], directory, TIMEOUT_S))
+            # Every degraded result vouches for nothing, matching the ruff adapter.
+            # aramid.pipeline only reads `examined` off OK results today, so this is
+            # defense in depth rather than a live path -- but "eslint timed out" must
+            # never be one refactor away from "eslint approved the whole gate scope".
+            # One degraded batch degrades the run: a partial OK would vouch for the
+            # batches that ran and say nothing of the rest. The same holds across
+            # directories.
+            if out.state is not ToolState.OK:
+                return replace(out, examined=frozenset())
+            outs.append(out)
     if len(outs) == 1:
         out = outs[0]
         data = json.loads(out.raw or "[]")

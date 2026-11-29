@@ -431,7 +431,8 @@ def _is_applicable(key: str, ctx: RunContext) -> bool:
     if key == "ruff":
         return "python" in ctx.stacks
     if key == "eslint":
-        return "js" in ctx.stacks
+        # The `js` stack, or a subdirectory JS project that names eslint.
+        return bool(eslint.lint_dirs(ctx))
     if key == "clippy":
         return "rust" in ctx.stacks
     if key == "typecheck":
