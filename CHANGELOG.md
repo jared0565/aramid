@@ -12,6 +12,8 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.21.1] — 2026-11-29
+
 - Changed: **a linked worktree's first pre-push is judged against its main
   checkout's ledger.** A `git worktree` has its own empty `.aramid/`, so
   its first push counted as the first push of a fresh clone and every new
@@ -7567,7 +7569,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/jared0565/aramid/releases/tag/v0.21.1
 [0.21.0]: https://github.com/jared0565/aramid/releases/tag/v0.21.0
 [0.20.24]: https://github.com/jared0565/aramid/releases/tag/v0.20.24
 [0.20.23]: https://github.com/jared0565/aramid/releases/tag/v0.20.23
