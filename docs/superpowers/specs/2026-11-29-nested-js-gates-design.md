@@ -1,6 +1,6 @@
 # JS gates in subdirectories: design
 
-Date: 2026-11-29. Status: approved by the operator 2026-11-29 and implemented on branch `feat/nested-js-gates` (`640287b`, `17f6c76`, `a860cdf`, `b8b7a3d`, `d44089b`); on `main` since `e9b9826`, not yet released. Source: interop round
+Date: 2026-11-29. Status: approved by the operator 2026-11-29 and implemented on branch `feat/nested-js-gates` (`640287b`, `17f6c76`, `a860cdf`, `b8b7a3d`, `d44089b`); on `main` since `e9b9826`, released in 0.21.2. Source: interop round
 333 part (a), bytes-web on 0.20.11. Parts (b) and (c) of that round shipped
 earlier (commands work on the repository root from any subdirectory; the
 notice no longer advises a subdirectory run).

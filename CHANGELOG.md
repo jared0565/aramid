@@ -12,6 +12,13 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.21.2] — 2026-11-30
+
+No dependency changed. `ARAMID.md` gained a section, so re-run `aramid init`
+in each repo to get it; nothing else `init` writes changed. Anything measured
+against an older version is a lead, not a fact. What changes for an existing
+repo:
+
 - Changed: **JavaScript below the repository root is now gated, and the first push after upgrading can block on what that finds.**
   Until now the JS gates ran only where a `package.json` sat at the
   repository root; a repo with its JavaScript in subdirectories got a
@@ -7611,7 +7618,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/jared0565/aramid/releases/tag/v0.21.2
 [0.21.1]: https://github.com/jared0565/aramid/releases/tag/v0.21.1
 [0.21.0]: https://github.com/jared0565/aramid/releases/tag/v0.21.0
 [0.20.24]: https://github.com/jared0565/aramid/releases/tag/v0.20.24
