@@ -54,6 +54,43 @@ def _marker(wt: Path) -> dict[str, str]:
     return {CONSUMER_WORKTREE_ENV: str(wt)}
 
 
+def _real_run_env(wt: Path) -> dict[str, str]:
+    """`_marker`, plus what makes `<pm> test` RUN the suite instead of
+    replaying a task cache's record of it. For the two runs whose point is
+    the run itself: the baseline, whose duration sizes every mutant's
+    timeout, and the confirming run, which proves the environment still
+    works. Mutant runs keep the cache -- the edit is what misses it.
+
+    pivot-parlor, 2026-11-29 07:00Z: `npm test` is `turbo run test`; the
+    push gate had run it at that head, so the drain's baseline replayed in
+    2 s and each mutant, running the suite for real (about 140 s, measured),
+    got the 120 s knob. 5 of 5 timed out and the run certified nothing.
+    `TURBO_FORCE=true` is Turborepo's `--force` (measured there through
+    `npm test`: "Cached: 0 cached, 11 total"). It means nothing to a repo
+    that does not use Turborepo. A cache aramid cannot switch off is named
+    by `_cache_replay_hint` instead."""
+    return {**_marker(wt), "TURBO_FORCE": "true"}
+
+
+# A baseline this many times shorter than the mutant timeout, beside mutants
+# that ALL timed out, did not measure the suite the mutants ran.
+_CACHE_REPLAY_RATIO = 10
+
+
+def _cache_replay_hint(stats: dict, baseline_s: float, mutant_timeout: float) -> str:
+    """The sentence a no-verdict note gains when the baseline looks replayed
+    from a task cache aramid did not switch off (nx, a jest or vitest
+    cache): every tested mutant timed out and the baseline was far shorter
+    than the timeout they ran under. Empty otherwise."""
+    if not stats["tested"] or stats["timeouts"] != stats["tested"]:
+        return ""
+    if baseline_s * _CACHE_REPLAY_RATIO > mutant_timeout:
+        return ""
+    return (". A baseline that short beside mutants that all time out is usually a task "
+            "cache replaying the suite: a mutant misses the cache and runs it. Raise "
+            "[js_mutation].mutant_timeout_s above the suite's real time")
+
+
 def link_note_prefix(head: str) -> str:
     """Stem of the "could not link node_modules into the worktree" family.
 
@@ -257,7 +294,7 @@ def consume(item, ctx: DrainContext) -> ConsumerResult:
                                   note=f"{link_note_prefix(item.head)}: {str(exc)[:150]}",
                                   duration_s=time.monotonic() - started)
 
-        base_res = run_subprocess(test_argv, wt, baseline_budget, env=_marker(wt))
+        base_res = run_subprocess(test_argv, wt, baseline_budget, env=_real_run_env(wt))
         if base_res.state is ToolState.TIMEOUT:
             if base_res.stalled_s is not None:
                 # Not a budget problem; see mutation.stalled_note.
@@ -357,7 +394,7 @@ def consume(item, ctx: DrainContext) -> ConsumerResult:
         # claim and still not be airtight, so it is accepted and counted.
         claimable = sorted({fp for fp in stats["killed_fps"] if fp in open_ids})
         if claimable:
-            final = run_subprocess(test_argv, wt, mutant_timeout * 4, env=_marker(wt))
+            final = run_subprocess(test_argv, wt, mutant_timeout * 4, env=_real_run_env(wt))
             if final.state is ToolState.OK and final.returncode == 0:
                 repaired_ids = tuple(claimable)
             else:
@@ -384,6 +421,7 @@ def consume(item, ctx: DrainContext) -> ConsumerResult:
         # Tested, and not one verdict: every mutant timed out or errored.
         note = mutation.no_verdict_note("js_mutation", stats, base_res.duration_s,
                                         mutant_timeout, per_mutant)
+        note += _cache_replay_hint(stats, float(base_res.duration_s or 0.0), per_mutant)
     else:
         note = f"{stats['survived']} survivor(s) of {stats['tested']} mutant(s) tested"
         if stats["truncated"]:

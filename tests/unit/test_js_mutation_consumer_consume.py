@@ -923,3 +923,71 @@ def test_a_range_with_nothing_to_mutate_is_not_no_work(tmp_path, monkeypatch):
     _stats(res)
     assert res.note == "0 survivor(s) of 0 mutant(s) tested"
     assert not health._certified_nothing(res.note)
+
+
+# The baseline has to be a RUN of the suite, not a task cache's replay of one.
+# pivot-parlor, 2026-11-29 07:00Z: `npm test` is `turbo run test`, the push
+# gate had already run it at that head, and the drain's baseline replayed the
+# cache in 2 s. A mutant edits a file, misses the cache and runs the suite:
+# about 140 s there, measured that night. So 1.5x the baseline was 3 s, every
+# mutant ran under the 120 s knob, 5 of 5 timed out, the run certified
+# nothing and the repo's fleet row went red. `TURBO_FORCE=true` re-executes
+# every task (measured: "Cached: 0 cached, 11 total", 183 s), so the baseline
+# measures the suite. The confirming run on the restored tree is forced too:
+# a replayed pass says nothing about whether the environment still works.
+# Mutant runs are left to the cache: the edit is what misses it, and a
+# survivor replayed from an earlier identical mutant is the same verdict.
+
+def test_the_baseline_and_the_confirm_run_with_the_task_cache_off_and_mutants_do_not(
+        tmp_path, monkeypatch):
+    r, base, head = _repo(tmp_path, 2)
+    _seed_open(r, fp(r, "f1"))
+
+    res, oracle = _run(r, base, head, monkeypatch, {}, {"BASE": [PASS, PASS]})
+
+    assert [lab for lab, _, _ in oracle.calls] == ["BASE", "f1", "f2", "BASE"]
+    forced = [(env or {}).get("TURBO_FORCE") for _, env in oracle.envs]
+    assert forced == ["true", None, None, "true"]
+    for cwd, env in oracle.envs:
+        assert env.get("ARAMID_CONSUMER_WORKTREE") == str(cwd), "the marker stays on every run"
+
+
+# A cache aramid does not know how to switch off (nx, a jest or vitest cache)
+# leaves the same trap, so the note says what a baseline that short means.
+
+def test_a_no_verdict_note_says_when_the_baseline_looks_replayed_from_a_cache(
+        tmp_path, monkeypatch):
+    r, base, head = _repo(tmp_path, 2)
+    baseline = RunnerResult(tool="npm", state=ToolState.OK, returncode=0, duration_s=2.2)
+
+    res, _ = _run(r, base, head, monkeypatch, {}, {"BASE": baseline}, default=TIMEOUT)
+
+    assert res.note == (
+        "no mutant reached a verdict: 2 tested, 2 timed out, 0 errored -- the baseline took "
+        "2s; [js_mutation].mutant_timeout_s is 120s. A baseline that short beside mutants "
+        "that all time out is usually a task cache replaying the suite: a mutant misses the "
+        "cache and runs it. Raise [js_mutation].mutant_timeout_s above the suite's real time")
+    assert health._certified_nothing(res.note)
+
+
+def test_the_cache_sentence_is_not_added_when_the_baseline_was_a_real_run(
+        tmp_path, monkeypatch):
+    r, base, head = _repo(tmp_path, 2)
+    baseline = RunnerResult(tool="npm", state=ToolState.OK, returncode=0, duration_s=40.0)
+
+    res, _ = _run(r, base, head, monkeypatch, {}, {"BASE": baseline}, default=TIMEOUT)
+
+    assert res.note == ("no mutant reached a verdict: 2 tested, 2 timed out, 0 errored -- the "
+                        "baseline took 40s; [js_mutation].mutant_timeout_s is 120s")
+
+
+def test_the_cache_sentence_needs_every_tested_mutant_to_have_timed_out(tmp_path, monkeypatch):
+    r, base, head = _repo(tmp_path, 2)
+    baseline = RunnerResult(tool="npm", state=ToolState.OK, returncode=0, duration_s=2.0)
+    crashed = RunnerResult(tool="npm", state=ToolState.CRASHED, returncode=1)
+
+    res, _ = _run(r, base, head, monkeypatch, {}, {"BASE": baseline, "f1": TIMEOUT},
+                  default=crashed)
+
+    assert "task cache" not in res.note
+    assert res.note.startswith("no mutant reached a verdict: 2 tested, 1 timed out, 1 errored")

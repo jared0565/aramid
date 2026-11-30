@@ -36,6 +36,23 @@ to publish a tag that disagrees with it.
   at the root is unchanged. Not covered below the root: `npm test`, JS
   mutation and `tsc`.
 
+- Fixed: JS mutation timed every mutant out in a repo whose `test` script
+  runs through Turborepo. The baseline run was answered from Turborepo's
+  cache in about 2 s, so the mutant timeout was sized from a number that
+  was not the suite's run time; each mutant edits a file, misses the
+  cache and runs the suite for real. In the repo where this was found
+  that takes about 140 s against the 120 s `mutant_timeout_s`: 5 of 5
+  mutants timed out, the run certified nothing and the fleet row went
+  red. The baseline run, and the confirming run before a finding is
+  resolved, now set `TURBO_FORCE=true`, so both execute the suite. Cost:
+  one uncached suite run per drained item in a Turborepo repo. Nothing
+  changes for a repo that does not use Turborepo.
+- Changed: the `no mutant reached a verdict` note from `js_mutation` gains
+  a sentence when every mutant timed out and the baseline was under a
+  tenth of the mutant timeout. That pattern is usually a task cache
+  aramid cannot switch off, and the sentence says to raise
+  `[js_mutation].mutant_timeout_s` above the suite's real time.
+
 ## [0.21.1] — 2026-11-29
 
 - Changed: **a linked worktree's first pre-push is judged against its main

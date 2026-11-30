@@ -1057,6 +1057,8 @@ mutant_timeout_s = 120
 
 Note the finding `tool` string is `js-mutation` (hyphenated), distinct from the `[js_mutation]` config section name (underscored). Requirements, each checked in order with its own OK-skip: `package.json` must declare a `"test"` script; a resolvable package manager binary (npm/pnpm/yarn) must be on PATH; `node_modules/` must already exist in the repo root.
 
+Each mutant is given the larger of `mutant_timeout_s` and one and a half times the baseline run, so the baseline has to be a real run of the suite. If your `test` script runs through Turborepo, aramid sets `TURBO_FORCE=true` for the baseline, so it is not answered from Turborepo's cache. With another caching task runner, a run can end with the note `no mutant reached a verdict` and a baseline of a second or two: raise `mutant_timeout_s` above the time your suite really takes.
+
 ### fuzz
 
 Calls the top-level, type-hinted Python functions a queue item's commits touched with deterministic seeded inputs, in a throwaway worktree, reporting crashes as WARN findings.
