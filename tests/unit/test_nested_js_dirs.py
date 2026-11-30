@@ -153,3 +153,78 @@ def test_a_gate_walks_the_tree_for_unrooted_stacks_once_and_carries_the_dirs(tmp
 
     assert seen == [("web",)]
     assert len(walks) == 1
+
+
+# Only what git tracks is gated. Bytes-Web, 2026-11-30 survey: an untracked,
+# un-ignored copy of the site under output/release-check/<sha>/ would have
+# been audited at every push, reporting findings against lockfiles that are
+# not in the repository and doubling whatever the real directories report.
+# The gate scopes everything else to tracked files; the walk did not.
+
+def _repo_with(tmp_path, tracked, untracked=(), staged=()):
+    root = tmp_path / "r"
+    root.mkdir()
+    _git(root, "init", "-b", "main")
+    _git(root, "config", "user.email", "t@t")
+    _git(root, "config", "user.name", "t")
+    for rel in tracked:
+        _js(root, rel)
+    _git(root, "add", "-A")
+    _git(root, "commit", "--allow-empty", "-m", "initial")
+    for rel in staged:
+        _js(root, rel)
+        _git(root, "add", "-A")
+    for rel in untracked:
+        _js(root, rel)
+    return root
+
+
+def test_a_directory_git_does_not_track_is_not_gated(tmp_path):
+    root = _repo_with(tmp_path, ["web"], untracked=["output/release-check/abc/web"])
+    assert nested_js_dirs(root) == ["web"]
+
+
+def test_a_staged_package_json_counts_as_tracked(tmp_path):
+    root = _repo_with(tmp_path, [], staged=["api"], untracked=["copy"])
+    assert nested_js_dirs(root) == ["api"]
+
+
+def test_a_tracked_lockfile_beside_an_untracked_package_json_is_not_enough(tmp_path):
+    root = _repo_with(tmp_path, ["web"])
+    d = root / "copy"
+    d.mkdir()
+    (d / "package-lock.json").write_text("{}", encoding="utf-8")
+    _git(root, "add", "-A")
+    (d / "package.json").write_text("{}", encoding="utf-8")
+    assert nested_js_dirs(root) == ["web"]
+
+
+def test_a_bracketed_directory_name_is_asked_about_literally(tmp_path):
+    """`app/[id]` unmarked is a pattern that also names `app/i` (FN-42)."""
+    root = _repo_with(tmp_path, ["app/i"], untracked=["app/[id]"])
+    assert nested_js_dirs(root) == ["app/i"]
+
+
+def test_outside_a_git_repository_every_directory_is_gated(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    _js(tmp_path, "web")
+    assert nested_js_dirs(tmp_path) == ["web"]
+
+
+def test_a_git_that_does_not_answer_gates_every_directory(tmp_path, monkeypatch):
+    """Direction of the failure: gating a stray copy is noise; gating nothing
+    is a dependency audit that silently stopped."""
+    from aramid import gitutil
+    root = _repo_with(tmp_path, ["web"], untracked=["copy"])
+
+    def hung(*a, **k):
+        raise gitutil.GitTimeout("git ls-files did not answer")
+
+    monkeypatch.setattr(gitutil, "_run", hung)
+    assert nested_js_dirs(root) == ["copy", "web"]
+
+
+def test_no_git_is_asked_when_nothing_was_found(tmp_path, monkeypatch):
+    from aramid import gitutil
+    monkeypatch.setattr(gitutil, "_run", lambda *a, **k: pytest.fail("asked git"))
+    assert nested_js_dirs(tmp_path) == []

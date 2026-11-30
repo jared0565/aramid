@@ -196,8 +196,9 @@ to point aramid at your suite explicitly.
 
 **JavaScript below the repository root?** With a `package.json` at the
 root, the JS gates run there and nowhere else. With none, aramid gates
-every subdirectory that holds a `package.json` with a lockfile beside it
-(`package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`): the dependency
+every subdirectory that holds a `package.json` git tracks, with a
+lockfile beside it (`package-lock.json`, `pnpm-lock.yaml`, or
+`yarn.lock`). An untracked copy of a project is left alone. The dependency
 audit runs in each one at pre-push, and a finding names
 `<dir>/<lockfile>`. eslint runs in such a directory only if its own
 `package.json` names `eslint` in `dependencies` or `devDependencies`,

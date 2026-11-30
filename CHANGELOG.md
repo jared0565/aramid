@@ -17,7 +17,8 @@ to publish a tag that disagrees with it.
   repository root; a repo with its JavaScript in subdirectories got a
   notice and no dependency audit (interop round 333, Bytes-Web). Now,
   with no `package.json` at the root, aramid gates every subdirectory
-  that holds a `package.json` with a lockfile beside it. Nothing is
+  that holds a `package.json` git tracks, with a lockfile beside it
+  (an untracked copy of a project is left alone). Nothing is
   configured. At pre-push `npm`/`pnpm`/`yarn audit` runs in each one and
   a finding names `<dir>/<lockfile>`. eslint runs in a directory only if
   its own `package.json` names `eslint`, with that directory's

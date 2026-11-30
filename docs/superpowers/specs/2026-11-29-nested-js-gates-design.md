@@ -1,6 +1,6 @@
 # JS gates in subdirectories: design
 
-Date: 2026-11-29. Status: approved by the operator 2026-11-29 and implemented on branch `feat/nested-js-gates` (`640287b`, `17f6c76`, `a860cdf`, `b8b7a3d`, `d44089b`); not yet pushed or released. Source: interop round
+Date: 2026-11-29. Status: approved by the operator 2026-11-29 and implemented on branch `feat/nested-js-gates` (`640287b`, `17f6c76`, `a860cdf`, `b8b7a3d`, `d44089b`); on `main` since `e9b9826`, not yet released. Source: interop round
 333 part (a), bytes-web on 0.20.11. Parts (b) and (c) of that round shipped
 earlier (commands work on the repository root from any subdirectory; the
 notice no longer advises a subdirectory run).
@@ -80,7 +80,11 @@ paths relative to the root:
 - root `package.json` exists: `[]`, whatever lies below (today's behaviour,
   unchanged);
 - otherwise: the directories `detect_unrooted_stacks` reports for `js`
-  (a `package.json` with a lockfile beside it).
+  (a `package.json` with a lockfile beside it). Amended 2026-11-30 after
+  the pre-promotion survey: the `package.json` must be one git tracks.
+  Bytes-Web held an untracked copy of its site under
+  `output/release-check/<sha>/`, which would have been audited at every
+  push. Every directory is kept when git gives no answer.
 
 The nested gates are purely additive: the root code paths in both runners
 are not touched, so nothing a rooted repo does today can move. (Revised

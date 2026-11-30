@@ -257,7 +257,34 @@ def nested_js_dirs(root: Path, found: dict[str, list[str]] | None = None) -> lis
         return []
     if found is None:
         found = detect_unrooted_stacks(root)
-    return list(found.get("js", []))
+    return _tracked_only(root, list(found.get("js", [])), marker)
+
+
+def _tracked_only(root: Path, dirs: list[str], marker: str) -> list[str]:
+    """`dirs` without those whose `marker` file git does not track (the
+    index counts, so a staged one is tracked). A build or review copy of a
+    project left under the repo, neither tracked nor ignored, is not part of
+    it: its findings would name lockfiles the repository does not hold and
+    repeat the real directories' (Bytes-Web, 2026-11-30:
+    `output/release-check/<sha>/...`). The gate scopes everything else to
+    what git tracks.
+
+    Every directory is kept when git gives no answer -- `root` is not in a
+    repository, or git timed out. That direction is chosen: a stray copy
+    gated is noise, a tracked directory dropped is an audit that stopped
+    without saying so."""
+    if not dirs:
+        return dirs
+    from aramid import gitutil   # deferred: gitutil imports the runners
+    try:
+        cp = gitutil._run(root, "ls-files", "-z",
+                          *gitutil.literal_pathspec(f"{d}/{marker}" for d in dirs))
+    except gitutil.GitTimeout:
+        return dirs
+    if cp.returncode != 0:
+        return dirs
+    tracked = set((cp.stdout or "").split("\0"))
+    return [d for d in dirs if f"{d}/{marker}" in tracked]
 
 
 def declares_eslint(directory: Path) -> bool:
