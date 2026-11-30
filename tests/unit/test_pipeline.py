@@ -1400,152 +1400,88 @@ def test_the_process_can_exit_while_an_abandoned_runner_is_still_running():
 
 # ------------------------- (i2) tests dual-suite: single deadline origin ---
 
+class _SteppedClock:
+    """Stands in for the `time` module inside one aramid module. `monotonic`
+    reads a counter that only the test's fakes advance; every other attribute
+    is the real `time`'s."""
+
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 def test_dual_suite_deadline_shares_one_origin_with_the_real_executor_wait(
         tmp_path, monkeypatch):
-    """Task 3 B2 follow-up regression guard. Exercises the REAL
-    aramid.pipeline._run_selected / ThreadPoolExecutor.wait() path through
-    run_gate -- unlike runners/tests.py's own unit tests, which time
-    _run_dual in isolation and never go through a real executor at all,
-    this is the specific blind spot that let the two-clock-origins defect
-    through review.
+    """The two suites of a dual-stack repo share ONE deadline, whose origin is
+    the instant run_gate set `gate_deadline`. Time spent before the suites
+    start comes out of what they are given: the walk in run_gate's main
+    thread and the work inside the worker before the first suite. The defect
+    this guards (pre-94fc6e8) started a second clock after that work, so the
+    suites were allotted time as if it were free, the worker finished after
+    `_run_selected`'s wait() had given up, and the whole aggregate was
+    replaced by a bare "tests timeout" that discarded a completed suite's
+    finding.
 
-    Mechanism under test: runners/tests.py's run() calls a filesystem-walk
-    equivalent BEFORE ever reaching the dual-suite budget logic, and that
-    walk happens INSIDE the worker thread _run_selected dispatches, i.e.
-    AFTER its wait(timeout=budget_s) has already started counting in the
-    main thread. A `started = time.monotonic()` captured after that walk
-    (the pre-94fc6e8 code) silently drops however long the walk took from
-    the module's own budget accounting, so the two suites can be allotted
-    time as if the walk were free -- letting the worker's real finish land
-    AFTER wait()'s cutoff. When that happens, _run_selected treats the
-    "tests" future as not_done and replaces the WHOLE aggregate with a bare
-    RunnerResult("tests", TIMEOUT) carrying no sub_results at all -- a
-    completed suite's real, already-produced finding is discarded and the
-    push blocks naming "tests timeout" instead of the real cause.
+    The test goes through the real run_gate, `_run_selected` and executor.
+    Only the clock is controlled: `pipeline` and `runners.tests` read a
+    counter that the fakes advance (3.0 s for run_gate's detect_tests, 4.5 s
+    for the worker's `_detected`, and whatever a suite uses). Nothing sleeps.
 
-    [Task 4 rearm] Before Task 4's detect_tests() caching, that in-worker
-    walk WAS a literal `detect_tests(ctx.root)` call inside run(), so
-    patching `tests_runner_mod.detect_tests` with a sleep faithfully
-    simulated it. After caching, run() calls `_detected(ctx)` instead,
-    which is a cache hit for any run_gate-built ctx (this test's ctx IS
-    one) -- `detect_tests` is never reached on that path at all, so the
-    old monkeypatch silently went dead and this test would pass whether or
-    not the single-origin fix was even present. Verified concretely: the
-    pre-94fc6e8 two-clock-origin arithmetic was temporarily reintroduced
-    into runners/tests.py with Task 4's caching left intact, and this test
-    (pre-rearm) still passed -- proof the guard had no live exposure path.
-    Patching `tests_runner_mod._detected` instead -- the function run()
-    ACTUALLY calls now -- restores a genuine in-worker delay on the live
-    call site; pipeline.py's own `detect_tests` (the ONE walk that
-    populates ctx.detected_tests, in run_gate, before _select_runners) is
-    untouched by caching and is still faked the same way as before.
+    Why a controlled clock (2026-11-30): this test used real sleeps, and
+    failed three times on a loaded machine with 'pytest timeout' in place of
+    'exited 1': CI run 30208508818 (macOS), CI run 43894801032 (Windows, six
+    xdist workers), and the 2026-11-29 23:00Z drain's mutation baseline,
+    which turned aramid's own fleet row red. Widening the numbers twice only
+    moved the margin (0.05 s, 0.45 s, 1.35 s). With the clock controlled the
+    allotments are exact, so they are asserted directly: pytest is given
+    9.0 - 3.0 - 4.5 = 1.5 s, npm 1.5 - 0.15 = 1.35 s, and the worker ends at
+    the deadline, not after it.
 
-    run_subprocess is faked to HONESTLY enforce the timeout_s it's given
-    (sleeps at most that long, and only reports a real result if actually
-    given enough of it), mirroring what a real subprocess does -- a fake
-    that ignores timeout_s outright would hide the very effect under test.
-
-    [CI flake fix, whole-branch-fix round: CI run 30208508818 failed this
-    test on `assert "exited 1" in pytest_findings[0].message` -- a loaded
-    macOS runner got 'pytest timeout: test suite failed' instead. Root
-    cause: the previous revision of this docstring analysed exactly ONE
-    margin (below, M1) and let a "generous margins deliberately" claim
-    about M1 stand in for a SEPARATE quantity, M2, that nobody had actually
-    computed and that turned out to be razor-thin. Also corrects a stale
-    attribution: the detect_tests() delay below is NOT inside
-    _select_runners -- _select_runners never calls detect_tests itself, it
-    only reads the ctx.detected_tests cache that run_gate's own
-    `detect_tests(root)` call (pipeline.py:464) populates, in the MAIN
-    thread, before ctx is even built (before _select_runners exists to call
-    anything).]
-
-    [Scaled 3x on 2026-11-16, operator decision "Keep -n 6, widen that
-    test": CI run 43894801032 (windows-latest, py3.14) failed this test in
-    the pre-push gate step, whose suite then ran on six xdist workers on a
-    4-vCPU runner beside the gate's own analyzers -- the same assertion,
-    the same 'pytest timeout' message. Measured locally before the change:
-    0.5s added to the _detected delay reproduced that failure exactly,
-    0.3s did not, so M2 really was the ~0.45s below. Every number in this
-    test is now 3x what it was; the margins keep their order and their
-    meaning, and M2 is 1.35s.]
-
-    Numbers: budget_s=9.0 (cfg.timeouts["pre_push"]); a 3.0s delay in
-    run_gate's `detect_tests(root)` call, MAIN thread, before ctx/dispatch;
-    a 4.5s delay in tests_runner_mod._detected, WORKER thread, once run()
-    starts. Three margins fall out, and they are three DIFFERENT
-    quantities -- this is the distinction the pre-fix docstring collapsed:
-
-    M1 (deadline vs. the real executor's wait() cutoff): the 3.0s
-    pre-flight delay in the main thread means _run_selected's
-    wait(timeout=budget_s) is only called at T0+3.0, so its cutoff is
-    T0+12.0 -- 3.0s later than ctx.gate_deadline itself (T0+9.0). Proven
-    safe in runners/tests.py's module docstring: every step between the
-    deadline being set and wait() being called can only ADD elapsed time,
-    never remove it, so wait()'s cutoff is provably >= gate_deadline. This
-    is the ONLY margin the pre-fix docstring analysed.
-    M2 (pytest's OWN allotment vs. what it needs -- the one that actually
-    failed in CI): by the time pytest's _run_one_within_deadline call reads
-    _remaining(ctx), the worker has spent 3.0s (pre-flight) + 4.5s
-    (_detected) = 7.5s of the 9.0s budget, leaving a 1.5s allotment;
-    fake_run_subprocess needs only 0.15s for "pytest" -- an absolute 1.35s
-    of slack (0.45s before the 2026-11-16 scaling). At the PREVIOUS
-    numbers (budget 0.6/0.2/0.3, pytest needing
-    0.05 of a 0.1s allotment) this margin was a mere 0.05s: a loaded macOS
-    runner overshooting either sleep by ~50ms (ordinary scheduler jitter,
-    not a hang) drove `remaining` below `needed`, flipping
-    fake_run_subprocess's branch from "completed rc=1" to TIMEOUT. 0.45s
-    is a ~9x larger absolute margin on the identical real-clock primitives
-    (real threads, real time.sleep) -- not immune to jitter in principle,
-    but no longer razor's-edge either.
-    M3 (npm still gets truncated -- now asserted directly below, not left
-    to arithmetic alone): after pytest's 0.15s, npm's own
-    _run_one_within_deadline call sees a ~1.35s allotment against a 6.0s
-    need -- truncated with ~4.65s to spare, landing npm's fake sleep
-    (`max(timeout_s, 0)` ~= 1.35s) at approximately gate_deadline, the
-    designed worst case. If real scheduler overshoot ever consumed all of
-    M2 and then some, npm could instead hit _run_one_within_deadline's
-    `remaining <= 0` short-circuit and never reach fake_run_subprocess at
-    all -- still a TIMEOUT, still the same finding and message, so the
-    assertions below hold either way; this docstring does not claim the
-    min()-path is the only route to npm's truncation, only the expected
-    one.
-
-    [review round 2, rearm-of-the-rearm] Patching `_detected` by NAME is
-    not, by itself, proof the delay actually fires: `monkeypatch.setattr`
-    only raises if the target attribute is missing entirely (an outright
-    rename/removal of `_detected` would fail loudly). If a future change
-    ever inlines `_detected`'s cache-check logic directly into run() while
-    leaving `_detected` defined but unused, this patch would keep
-    succeeding -- attribute still exists -- while never being called
-    again, silently. That is the exact hollow-guard class this test was
-    just rearmed to close, one level deeper. Both fakes below therefore
-    record every call they receive, and the test asserts each fired at
-    least once BEFORE trusting anything the timing assertions say --
-    verified concretely: temporarily pointing the `_detected` patch at
-    `detect_tests` instead (simulating exactly that orphaned-patch
-    scenario -- a real, existing attribute `run()` no longer calls on the
-    cached path) made the call-count assertion fail while the timing
-    assertions below would have stayed green, i.e. exactly the silent
-    vacuous-pass this guards against."""
+    What each assertion catches:
+    - the two call counts: a patch nothing on the live path calls any more
+      (`run()` reads `_detected`, not `detect_tests`, since the cache) would
+      leave everything below vacuously true;
+    - the allotments: a second clock origin, or a deadline that ignores time
+      already spent;
+    - 'exited 1' in pytest's message: `gate_deadline = budget_s` (a duration
+      where an instant belongs) makes both suites TIMEOUT without running,
+      and the finding's tool alone would still read "pytest";
+    - npm's timeout finding: npm needs 6.0 s and must be the suite the
+      shared deadline cuts short;
+    - no `tests` timeout finding: the aggregate was not replaced."""
     from aramid.runners import tests as tests_runner_mod
 
     root = _repo(tmp_path)
     (root / "package-lock.json").write_text("{}", encoding="utf-8")  # lockfile gate passes
     cfg = _cfg(root, tmp_path, monkeypatch)
-    cfg.timeouts["pre_push"] = 9.0
+    budget_s = 9.0
+    cfg.timeouts["pre_push"] = budget_s
     ledger = _ledger(tmp_path)
 
-    pipeline_detect_calls: list = []
+    clock = _SteppedClock()
+    monkeypatch.setattr(pipeline, "time", clock)
+    monkeypatch.setattr(tests_runner_mod, "time", clock)
+
+    pipeline_detect_at: list = []
     detected_calls: list = []
+    allotted: list = []
 
     def fake_pipeline_detect_tests(r):
-        pipeline_detect_calls.append(r)
-        time.sleep(3.0)
+        pipeline_detect_at.append(clock.now)
+        clock.advance(3.0)
         return {"pytest", "npm"}
 
     def fake_detected(ctx):
         detected_calls.append(ctx)
-        time.sleep(4.5)
+        clock.advance(4.5)
         return {"pytest", "npm"}
 
     monkeypatch.setattr(pipeline, "detect_tests", fake_pipeline_detect_tests)
@@ -1553,11 +1489,13 @@ def test_dual_suite_deadline_shares_one_origin_with_the_real_executor_wait(
     monkeypatch.setitem(pipeline.GATE_RUNNER_KEYS, Gate.PRE_PUSH, ["tests"])
 
     def fake_run_subprocess(argv, cwd, timeout_s, env=None, **kw):
+        # Honours the timeout it is given, as a real subprocess does.
+        allotted.append((argv[0], timeout_s))
         needed = 0.15 if argv[0] == "pytest" else 6.0
         if timeout_s < needed:
-            time.sleep(max(timeout_s, 0))
+            clock.advance(max(timeout_s, 0))
             return RunnerResult(tool=argv[0], state=ToolState.TIMEOUT)
-        time.sleep(needed)
+        clock.advance(needed)
         if argv[0] == "pytest":
             return RunnerResult(tool="pytest", state=ToolState.OK, returncode=1, raw="1 failed\n")
         return RunnerResult(tool="npm", state=ToolState.OK, returncode=0)
@@ -1566,60 +1504,26 @@ def test_dual_suite_deadline_shares_one_origin_with_the_real_executor_wait(
 
     result = pipeline.run_gate(root, Gate.PRE_PUSH, "range", cfg, ledger, run_id="run-b2-real")
 
-    # [review round 2] Both injected delays must actually have fired -- an
-    # orphaned patch (attribute exists, but nothing on the live path calls
-    # it anymore) would leave the timing assertions below vacuously green.
-    assert len(pipeline_detect_calls) >= 1
+    assert len(pipeline_detect_at) >= 1
     assert len(detected_calls) >= 1
 
+    assert [name for name, _ in allotted] == ["pytest", "npm"]
+    assert allotted[0][1] == pytest.approx(1.5)
+    assert allotted[1][1] == pytest.approx(1.35)
+    # The deadline was set before run_gate's walk and nothing advanced the
+    # clock in between, so the walk's start is the deadline's origin.
+    assert clock.now - pipeline_detect_at[0] <= budget_s + 1e-6
+
     tests_failed = [f for f in result.findings if f.rule == "tests-failed"]
-    # pytest genuinely completed (rc=1) well inside its correctly-reduced
-    # remaining allotment -- its real finding must survive, attributed to
-    # ITSELF, not swallowed into one generic aggregate-level notice.
     pytest_findings = [f for f in tests_failed if f.tool == "pytest"]
     assert len(pytest_findings) == 1
-    # [MUST FIX 4, whole-branch review -- third hole in this guard] Matching
-    # on `f.tool == "pytest"` alone does NOT prove pytest actually ran to
-    # completion: under the regression this guards against (sabotaging
-    # pipeline.py's `gate_deadline = time.monotonic() + budget_s` down to
-    # `gate_deadline = budget_s` -- a bare duration, not an absolute
-    # instant), `_remaining(ctx)` goes deeply negative for BOTH sub-results,
-    # `_run_one_within_deadline` returns a bare TIMEOUT for EACH one
-    # WITHOUT ever calling run_subprocess, and parse()'s TIMEOUT branch
-    # still produces a tool="pytest" tests-failed finding -- so the tool-
-    # name-only assertion above passes whether or not pytest ever actually
-    # ran. The MESSAGE is the only thing that distinguishes a genuine rc=1
-    # completion ("pytest exited 1: test suite failed") from a same-tool
-    # TIMEOUT ("pytest timeout: test suite failed"), so it must be pinned
-    # too. Verified concretely (see report): with only the tool-name
-    # assertion, the :430 sabotage above still made this test pass; adding
-    # this message assertion is what makes it fail for the right reason.
     assert "exited 1" in pytest_findings[0].message
     assert "timeout" not in pytest_findings[0].message.lower()
-    # [invariant 4, whole-branch-fix round] npm must still be the suite the
-    # shared deadline truncates -- previously only implied by this
-    # docstring's own arithmetic (M3 above), never asserted, so a change
-    # that accidentally gave npm enough allotment to complete would have
-    # passed silently. needed=6.0 against a ~1.35s allotment means npm's
-    # own _run_one_within_deadline call reports TIMEOUT, and parse()'s
-    # TIMEOUT branch (runners/tests.py) yields tool="npm",
-    # message="npm timeout: test suite failed" -- a distinct finding from
-    # pytest's (different `tool`, so a different fingerprint), meaning both
-    # survive independently rather than colliding in the ledger. Verified
-    # concretely (see report): temporarily lowering npm's `needed` below
-    # its allotment (so it completes rc=0 instead of truncating) makes
-    # `len(npm_findings) == 1` fail -- a real, running proof that this
-    # assertion is load-bearing, not vacuous.
     npm_findings = [f for f in tests_failed if f.tool == "npm"]
     assert len(npm_findings) == 1
     assert "timeout" in npm_findings[0].message.lower()
-    # The failure mode this guards: the whole future abandoned and replaced
-    # by RunnerResult("tests", TIMEOUT) -- tool="tests" (the registry key,
-    # never a real sub-tool), message naming "tests timeout" rather than
-    # either suite's own outcome.
     assert not any(f.tool == "tests" and "timeout" in f.message.lower()
                    for f in tests_failed)
-    ledger.close()
     ledger.close()
 
 
