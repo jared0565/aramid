@@ -921,6 +921,10 @@ class Ledger:
         #     CONSUMER_RUN_FINISHED row is kept (below), so
         #     consumers.base.prior_note_count (llm malformed / mutation
         #     baseline-failing counters) survives a compaction intact.
+        # (3) the carried run is preserved too: the unqueued triage rows
+        #     after the newest queued one are kept (below). Rows BEFORE it
+        #     are dropped, which also resets triage's novelty signal
+        #     (`queue.triaged_paths`) -- that was already so.
         rows = self._c.execute(
             "SELECT seq,type,finding_id,payload FROM events ORDER BY seq").fetchall()
 
@@ -976,7 +980,22 @@ class Ledger:
                        EventType.QUEUE_ITEM_DRAINED.value,
                        EventType.QUEUE_ITEM_EXPIRED.value}
         latest_singleton: dict[str, int] = {}  # type -> newest seq
+        # The carried run (aramid.carry) is read back from triage rows: the
+        # commit in hand, then the row whose head is its base, until a row
+        # that was queued. Every row after the newest queued one can still
+        # be part of a run, so those are kept -- the newest 200, which is
+        # far past any run the carry window allows.
+        carried: list[int] = []
         for seq, type_, finding_id, _payload in rows:
+            if type_ == EventType.TRIAGE_RECORDED.value:
+                try:
+                    was_queued = bool(json.loads(_payload).get("queued"))
+                except (ValueError, TypeError, AttributeError):
+                    was_queued = False
+                if was_queued:
+                    carried = []
+                else:
+                    carried.append(seq)
             if type_ in queue_types and finding_id in queued_ids:
                 keep.add(seq)
             if type_ in (EventType.TRIAGE_RECORDED.value,
@@ -994,6 +1013,7 @@ class Ledger:
                 if pl.get("consumer") and pl.get("item_id"):
                     keep.add(seq)
         keep.update(latest_singleton.values())
+        keep.update(carried[-200:])
 
         to_delete = [seq for seq, _, _, _ in rows if seq not in keep]
         if to_delete:
