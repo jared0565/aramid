@@ -118,6 +118,16 @@ def test_on_request_a_young_run_of_tests_only_is_queued(led, head_is):
     assert item.reasons == ("carried: 1 commit(s) under the threshold, queued on request",)
 
 
+def test_with_no_min_score_configured_a_carried_item_is_queued_at_40(led, head_is):
+    # Finding 89111482 (2026-12-01): `get("min_score", 40)` here read as 41
+    # and nothing noticed; every other test names min_score.
+    _row(led, A, B, 10, at=YOUNG)
+    head_is(B)
+    cfg = SimpleNamespace(triage={}, mutation={"enabled": True})
+    item, _run = triage.queue_carried(ROOT, cfg, led, NOW, why="request")
+    assert item.score == 40
+
+
 def test_on_request_with_nothing_carried_is_none(led, head_is):
     head_is(B)
     assert triage.queue_carried(ROOT, _cfg(), led, NOW, why="request") is None

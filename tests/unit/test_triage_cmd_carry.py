@@ -130,5 +130,18 @@ def test_queue_carried_joins_an_item_that_is_already_queued(tmp_path, capsys):
         f"score {item.score}"]
 
 
+def test_with_no_min_score_configured_the_triage_line_names_40(tmp_path):
+    from types import SimpleNamespace
+
+    from aramid.commands import triage_cmd
+    led = Ledger(tmp_path / "l.db")
+    try:
+        queue.record_triage(led, triage_cmd._now(), "a" * 40, "b" * 40, 25, False, ["src/x.py"])
+        state = triage_cmd._state(tmp_path, SimpleNamespace(triage={}), led, "b" * 40, False)
+    finally:
+        led.close()
+    assert state == "below threshold; carrying 25 of 40 over 1 commit(s)"
+
+
 def test_queue_carried_outside_a_repository_is_an_engine_error(tmp_path, capsys):
     assert cmd_triage(tmp_path / "nowhere", queue_carried=True) == 3

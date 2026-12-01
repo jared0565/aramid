@@ -47,6 +47,13 @@ def test_one_carried_code_commit(led, head_is):
         "0 drained | 0 expired"]
 
 
+def test_with_no_min_score_configured_the_segment_names_40(led, head_is):
+    queue.record_triage(led, THREE_H_AGO, A, B, 25, False, ["src/x.py"])
+    head_is(B)
+    assert _segment(led, SimpleNamespace(triage={})) == \
+        "carrying 1 commit(s), score 25 of 40, oldest 3h"
+
+
 def test_two_carried_commits_sum(led, head_is):
     queue.record_triage(led, THREE_H_AGO, A, B, 10, False, ["src/x.py"])
     queue.record_triage(led, NOW, B, C, 25, False, ["tests/unit/test_x.py"])
