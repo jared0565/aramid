@@ -110,10 +110,22 @@ it holds and whatever its sum or age, and prints the range and what it
 covers, or `nothing carried`.
 
 **Covering invariant.** A row is marked covered only when the item's range
-really contains it. When a run joins an item that is already queued and the
-item's base is not the run's base, the item's base moves back to the run's
-base if that is an ancestor of the item's base (one `is_ancestor` call);
-otherwise the item is left as it is and the run stays carried.
+really contains it, and joining never costs the item its own commits.
+(Revised during the build, 2026-12-01.) Joining moves the item's head to the
+run's, so:
+
+- the run's head must descend from the item's head. A commit on another
+  branch, or an amended replacement, does not: it stays carried, the item is
+  left as it is, and the run queues by itself once that item is drained
+  (the drain's existing re-pointing still handles an amended head);
+- when the run starts before the item, the item's base moves back to the
+  run's base; otherwise advancing the head is enough, because
+  `item.base..head` holds every commit the item's base cannot reach.
+
+The run's own rows answer both questions for the usual shapes (the commit
+right after the queued head; a run passing through an empty-range re-test
+item). Git is asked only for the rest: at most two `is_ancestor` calls, not
+the one the first draft allowed.
 
 **The item's score** is the highest single score in the run, and at least
 `min_score`. The sum decides whether to queue, never the priority.

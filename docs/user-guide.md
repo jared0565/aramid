@@ -829,7 +829,7 @@ A commit is enqueued by itself only if its score is at or above `[triage].min_sc
 **A commit under the threshold is carried, not forgotten.** An ordinary fix to a file triage has seen before scores at most 25, so until 2026-11-30 a run of such fixes never reached a drain however long it got. Triage now reads the under-threshold commits behind the one in hand (from its own records, parent by parent, until one that was queued) and queues the whole run when:
 
 - a commit queues on its own score: the run behind it goes into the same item;
-- an item is already queued and the new commit changes code: it joins that item, since the drain will run anyway;
+- an item is already queued and the new commit changes code: it joins that item, since the drain will run anyway. Only a commit that descends from the queued one joins: a commit on another branch would push the queued commit out of the item's range, so it stays carried until that item is drained (an amended commit is the same case, and the drain re-points the item at the replacement as it always did);
 - the run's scores add up to `min_score`: one item for the whole run. Its priority is the highest single score (at least `min_score`), never the sum;
 - the run is `[triage].carry_max_age_hours` old (default **24**): the next drain queues it;
 - you ask: `aramid triage --queue-carried` queues it now. Do this before a release tag.

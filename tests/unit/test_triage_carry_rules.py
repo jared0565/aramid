@@ -121,7 +121,7 @@ def test_joining_pulls_an_item_base_back_when_the_run_starts_before_it(monkeypat
     monkeypatch.setattr(triage.gitutil, "is_ancestor",
                         lambda root, anc, desc: asked.append((anc, desc)) or True)
     _result, queued = _triage(monkeypatch, led, B, C, 10, ["src/y.py"])
-    assert queued is True and asked == [(A, K)]
+    assert queued is True and asked == [(K, C), (A, K)]
     item = _item(led)
     assert (item.base, item.head) == (A, C)
 
@@ -132,11 +132,53 @@ def test_joining_only_advances_the_head_when_the_run_does_not_start_before_the_i
     # item's base, which is what a coalesce has always relied on.
     _triage(monkeypatch, led, A, B, 10, ["src/x.py"])
     queue.enqueue(led, AT, K, K, 40, ["pending-retest: 1"])
-    monkeypatch.setattr(triage.gitutil, "is_ancestor", lambda root, anc, desc: False)
+    monkeypatch.setattr(triage.gitutil, "is_ancestor",
+                        lambda root, anc, desc: (anc, desc) == (K, C))
     _result, queued = _triage(monkeypatch, led, B, C, 10, ["src/y.py"])
     assert queued is True
     item = _item(led)
     assert (item.base, item.head) == (K, C)
+
+
+def test_a_commit_that_does_not_descend_from_the_queued_head_does_not_join(monkeypatch, led):
+    # The item holds B, on a feature branch. D is committed on main, cut at
+    # A. Advancing the item's head to D would make its range A..D, which no
+    # longer holds B: the queued commit would leave the queue undrained.
+    _triage(monkeypatch, led, A, B, 70, ["src/auth.py"])
+    asked = []
+    monkeypatch.setattr(triage.gitutil, "is_ancestor",
+                        lambda root, anc, desc: asked.append((anc, desc)) or False)
+    _result, queued = _triage(monkeypatch, led, A, D, 10, ["src/z.py"])
+    assert queued is False and asked == [(B, D)]
+    item = _item(led)
+    assert (item.base, item.head) == (A, B)
+    assert _newest_row(led, D)["queued"] is False
+
+
+def test_a_run_that_reaches_the_threshold_beside_another_branchs_item_stays_carried(
+        monkeypatch, led):
+    _triage(monkeypatch, led, A, B, 70, ["src/auth.py"])
+    monkeypatch.setattr(triage.gitutil, "is_ancestor", lambda root, anc, desc: False)
+    _triage(monkeypatch, led, A, D, 25, ["src/z.py"])
+    _result, queued = _triage(monkeypatch, led, D, K, 25, ["src/w.py"])
+    assert queued is False and _item(led).head == B
+    # Once the other branch's item is drained, the run queues by itself.
+    queue.mark_drained(led, _item(led).id, "run", AT, head=B)
+    _result, queued = _triage(monkeypatch, led, K, C, 5, ["src/v.py"])
+    assert queued is True
+    assert (_item(led).base, _item(led).head) == (A, C)
+
+
+def test_a_run_that_passes_through_an_empty_range_item_takes_it_with_no_git(monkeypatch, led):
+    # The drain's re-test item is K..K and writes no triage row, so K's own
+    # row is still carried: the run reaches back through it, and the chain
+    # itself proves the order.
+    _triage(monkeypatch, led, A, K, 10, ["src/x.py"])
+    queue.enqueue(led, AT, K, K, 40, ["pending-retest: 1"])
+    _result, queued = _triage(monkeypatch, led, K, C, 10, ["src/y.py"])
+    assert queued is True
+    item = _item(led)
+    assert (item.base, item.head) == (A, C)
 
 
 def test_triaging_a_covered_commit_again_queues_nothing_new(monkeypatch, led):

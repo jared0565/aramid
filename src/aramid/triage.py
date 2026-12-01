@@ -308,19 +308,38 @@ def current_run(cfg, ledger, head: str, now_iso: str,
 
 
 def enqueue_run(root: Path, ledger, at: str, run: carry.Run, score: int,
-                reasons: list[str]) -> queue.QueueItem:
-    """Queue `run`'s whole range. Into an item that is already queued, the
-    range must still hold the run: when the run starts at neither end of
-    the item, one git question -- does the run start BEFORE the item? --
-    and if so the item's base moves back to the run's. If not, advancing
-    the head is enough, as it always was for a coalesce: `item.base..head`
-    holds every commit the item's base cannot reach."""
+                reasons: list[str]) -> queue.QueueItem | None:
+    """Queue `run`'s whole range; None when it cannot join the item that is
+    already queued, and then nothing is written and the run stays carried.
+
+    Joining an item moves its head to the run's, so two things must hold.
+
+    The run's head DESCENDS from the item's head. If it does not -- the
+    item holds a commit on a feature branch and this run was committed on
+    main -- the new range would no longer hold the item's own commit, and
+    it would leave the queue undrained. No join; the run queues by itself
+    once that item is drained.
+
+    The item's range reaches back to the run's start. When the run starts
+    before the item, the item's base moves back to the run's; otherwise
+    advancing the head is enough: `item.base..head` holds every commit the
+    item's base cannot reach.
+
+    The run's own rows answer both for the usual shapes (the commit right
+    after the queued head; a run that passes through an empty-range re-test
+    item), so git is asked only for the others, once per question."""
     existing = queue.queued_item(queue.materialize_queue(ledger.events()))
+    if existing is None:
+        return queue.enqueue(ledger, at, run.base, run.head, score, reasons)
+    heads = {r.head for r in run.rows}
+    if existing.head != run.base and existing.head not in heads \
+       and not gitutil.is_ancestor(root, existing.head, run.head):
+        return None
     pull = None
-    if existing is not None and run.base is not None and existing.base is not None \
-       and run.base not in (existing.base, existing.head) \
-       and gitutil.is_ancestor(root, run.base, existing.base):
-        pull = run.base
+    if run.base is not None and existing.base is not None \
+       and run.base not in (existing.base, existing.head):
+        if existing.base in heads or gitutil.is_ancestor(root, run.base, existing.base):
+            pull = run.base
     return queue.enqueue(ledger, at, run.base, run.head, score, reasons, pull_base=pull)
 
 
@@ -341,9 +360,9 @@ def _queue_with_carry(root: Path, cfg, ledger, at: str, result: TriageResult,
         if len(run.rows) == 1:
             return None
         behind = carry.Run(rows=run.rows[1:])
-        enqueue_run(root, ledger, at, run, result.score,
-                    [*reasons, carry.reason(behind, why="own")])
-        return True
+        joined = enqueue_run(root, ledger, at, run, result.score,
+                             [*reasons, carry.reason(behind, why="own")])
+        return True if joined is not None else None    # None: queue it alone, as before
     if not run.holds_code:
         return False
     if queue.queued_item(queue.materialize_queue(ledger.events())) is not None:
@@ -352,9 +371,8 @@ def _queue_with_carry(root: Path, cfg, ledger, at: str, result: TriageResult,
         why = "sum"
     else:
         return False
-    enqueue_run(root, ledger, at, run, max(run.top, min_score),
-                [*reasons, carry.reason(run, why=why)])
-    return True
+    return enqueue_run(root, ledger, at, run, max(run.top, min_score),
+                       [*reasons, carry.reason(run, why=why)]) is not None
 
 
 def queue_carried(root: Path, cfg, ledger, at: str, *,
@@ -385,6 +403,8 @@ def queue_carried(root: Path, cfg, ledger, at: str, *,
         said = carry.reason(run, why="request")
     min_score = int(cfg.triage.get("min_score", 40))
     item = enqueue_run(root, ledger, at, run, max(run.top, min_score), [said])
+    if item is None:
+        return None             # beside another branch's item: still carried
     queue.record_triage(ledger, at, run.base, run.head, run.total, True, list(run.paths))
     return item, run
 
