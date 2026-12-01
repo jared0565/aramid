@@ -206,11 +206,20 @@ def _queued_now(r):
         led.close()
 
 
-def _queued_script_commit(tmp_path, branch=None):
+def _queued_script_commit(tmp_path, branch=None, carry=False):
     """base, then one commit that scores 45 on its own (risky content 25 +
     novelty 20) and is queued; the same shape as 2026-11-01's. With `branch`,
-    that commit is made on a new branch of that name cut at base."""
+    that commit is made on a new branch of that name cut at base.
+
+    `[triage].carry` is OFF here unless asked for. With it on (the default
+    since 2026-11-30) an under-threshold code replacement JOINS the queued
+    item when it is triaged, and the drain never has to re-point anything
+    -- see the two `..._with_carry_on` tests. The re-pointing these tests
+    pin is still what covers a repo with carry off, a replacement of tests
+    or prose, and a head rewritten with nothing triaged after it."""
     r = _repo(tmp_path)
+    if not carry:
+        (r / "aramid.toml").write_text("[triage]\ncarry = false\n", encoding="utf-8")
     _commit(r, "README.md", "x\n", "base")
     base = _head(r)
     if branch:
@@ -242,6 +251,72 @@ def test_an_amended_queued_commit_is_drained_at_its_replacement(
         f"the drain consumed {consumed}, not {base[:7]}..{amended[:7]}: the "
         f"pre-amend commit {first[:7]} is on no branch")
     assert _queued_now(r) is None, "the replacement was consumed, so nothing is left"
+
+
+def test_an_amended_code_replacement_joins_the_queued_item_with_carry_on(
+        tmp_path, seam, monkeypatch):
+    """The same amend with `[triage].carry` at its default: the replacement
+    scores 25, holds code, and an item is queued -- so it joins that item
+    when it is triaged, and the drain consumes the replacement directly."""
+    r, base, first = _queued_script_commit(tmp_path, carry=True)
+    (r / "tools" / "run.py").write_text(
+        "import subprocess\nsubprocess.run(['true'], check=True)\n", encoding="utf-8")
+    _git(r, "commit", "-q", "-a", "--amend", "--no-edit")
+    amended = _head(r)
+    triage_cmd.cmd_triage(r, "HEAD")
+    assert (_queued_now(r).base, _queued_now(r).head) == (base, amended)
+    consumed = _recording(monkeypatch)
+
+    assert cmd_drain([], dry_run=False) == 0
+
+    assert consumed == [(base, amended)]
+    assert _queued_now(r) is None
+
+
+def test_a_re_commit_on_a_new_branch_joins_the_queued_item_with_carry_on(
+        tmp_path, seam, monkeypatch):
+    """The reset-and-redo shape with carry on: the re-commit starts at the
+    item's own base, so it joins with no git question and the drain
+    consumes the work where it now lives, not the dead first commit."""
+    r, base, first = _queued_script_commit(tmp_path, branch="feature", carry=True)
+    _git(r, "reset", "-q", "--hard", base)
+    _git(r, "checkout", "-q", "-b", "elsewhere")
+    _commit(r, "tools/run.py",
+            "import subprocess\nsubprocess.run(['true'], check=True)\n", "redo")
+    redo = _head(r)
+    triage_cmd.cmd_triage(r, "HEAD")
+    assert (_queued_now(r).base, _queued_now(r).head) == (base, redo)
+    consumed = _recording(monkeypatch)
+
+    assert cmd_drain([], dry_run=False) == 0
+
+    assert consumed == [(base, redo)]
+
+
+def test_the_drain_queues_a_carried_run_once_it_is_a_day_old(tmp_path, seam, fake_consumer):
+    """A lone under-threshold code commit: nothing queues it at commit time,
+    and no later commit is coming. The drain leaves it alone while it is
+    young and queues it once it is `[triage].carry_max_age_hours` old."""
+    from datetime import datetime, timedelta, timezone
+    r = _repo(tmp_path)
+    _commit(r, "README.md", "x\n", "base")
+    base = _head(r)
+    _commit(r, "src/util.py", "def f():\n    return 1\n", "small fix")
+    head = _head(r)
+    triage_cmd.cmd_triage(r, "HEAD")                 # novelty only: under the threshold
+    assert _queued_now(r) is None
+    registry.register(r, "t0")
+
+    assert cmd_drain([], dry_run=False) == 0
+    assert fake_consumer.calls == [], "three seconds old: still carried"
+
+    later = (datetime.now(timezone.utc) + timedelta(hours=26)).isoformat()
+    assert cmd_drain([], dry_run=False, clock=lambda: later) == 0
+
+    assert [(i.base, i.head) for i in fake_consumer.calls] == [(base, head)]
+    assert fake_consumer.calls[0].reasons == (
+        "carried: 1 commit(s) under the threshold, oldest 26 h (limit 24 h)",)
+    assert _queued_now(r) is None
 
 
 def test_an_amend_on_a_branch_that_is_not_checked_out_is_drained_there(

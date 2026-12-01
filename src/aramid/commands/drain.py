@@ -574,6 +574,28 @@ def _pending_retest_item(root: Path, cfg, ledger, at: str) -> queue.QueueItem | 
                          [queue.pending_retest_reason(len(fitting))])
 
 
+def _empty_queue_item(root: Path, cfg, ledger, at: str) -> queue.QueueItem | None:
+    """What a drain queues by itself for a repo with nothing queued.
+
+    First the carried run, once it holds code and is a day old
+    (`triage.queue_carried`): under-threshold commits nobody queued, which
+    only a commit could have queued and no commit is coming. Then the
+    pending re-tests. Both at once make ONE item -- the re-test enqueue
+    coalesces into the carried one, keeping its range and adding the marker
+    reason the mutation consumer keys on -- so the pending rows are not
+    made to wait a drain behind it.
+
+    A failure reading the carried run costs only that: it is named, and the
+    re-test item is still made (the rows stay carried for the next drain)."""
+    carried = None
+    try:
+        got = triage.queue_carried(root, cfg, ledger, at, why="age")
+        carried = got[0] if got else None
+    except Exception as exc:
+        print(f"aramid drain: {root}: the carried run was not read: {exc}", file=sys.stderr)
+    return _pending_retest_item(root, cfg, ledger, at) or carried
+
+
 def _sweep_leftovers(root: Path, *, dry_run: bool) -> leftovers.Sweep:
     """Hygiene, never a failure: the shells and stale worktree registrations
     that killed consumers left behind (see aramid.leftovers). Removed ones
@@ -819,7 +841,7 @@ def cmd_drain(targets: list, *, dry_run: bool = False, max_items: int | None = N
                     if item is not None:
                         item = _repoint_rewritten(root, ledger, item, clock())
                     if item is None:
-                        item = _pending_retest_item(root, cfg, ledger, clock())
+                        item = _empty_queue_item(root, cfg, ledger, clock())
                     if item is not None and item.score < int(cfg.triage.get("min_score", 40)):
                         item = None  # queued, but nothing this drain would pop
                     # The visit itself, whether or not there was work: an

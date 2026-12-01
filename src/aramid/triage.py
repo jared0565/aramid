@@ -357,6 +357,38 @@ def _queue_with_carry(root: Path, cfg, ledger, at: str, result: TriageResult,
     return True
 
 
+def queue_carried(root: Path, cfg, ledger, at: str, *,
+                  why: str) -> tuple[queue.QueueItem, carry.Run] | None:
+    """Queue the carried run at HEAD when no new commit will: `why="age"`,
+    the drain's rule (the run holds code and its oldest row is at least
+    `[triage].carry_max_age_hours` old; 0 turns it off), or `why="request"`,
+    `aramid triage --queue-carried` (any run, whatever it holds). None when
+    carry is off, HEAD cannot be read, or nothing is carried.
+
+    There is no commit whose triage row could say "queued", so one more row
+    is written for the same head: the run's range, `queued: true`. The
+    newest row for a head decides, so nothing is carried twice."""
+    on, max_age, _window = carry_settings(cfg)
+    if not on:
+        return None
+    head = gitutil.rev_sha(root, "HEAD")
+    if head is None:
+        return None
+    run = current_run(cfg, ledger, head, at)
+    if run is None:
+        return None
+    if why == "age":
+        if max_age <= 0 or not run.holds_code or carry.age_hours(run, at) < max_age:
+            return None
+        said = carry.reason(run, why="age", max_age_hours=max_age, now_iso=at)
+    else:
+        said = carry.reason(run, why="request")
+    min_score = int(cfg.triage.get("min_score", 40))
+    item = enqueue_run(root, ledger, at, run, max(run.top, min_score), [said])
+    queue.record_triage(ledger, at, run.base, run.head, run.total, True, list(run.paths))
+    return item, run
+
+
 def run_triage(root: Path, cfg, ledger, base: str | None, head: str,
                at: str) -> tuple[TriageResult, bool]:
     """Single orchestration entry point shared by `aramid triage` and the
