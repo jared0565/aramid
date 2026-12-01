@@ -217,6 +217,17 @@ def test_a_failure_while_reading_the_run_falls_back_to_todays_behaviour(monkeypa
     assert _newest_row(led, C)["queued"] is True
 
 
+def test_a_commit_that_is_only_carried_reads_the_ledger_once(monkeypatch, led):
+    # The post-commit hook runs this on every commit, and one read of a
+    # 15,000-event ledger costs about 0.16 s (measured 2026-12-01).
+    _triage(monkeypatch, led, A, B, 10, ["src/x.py"])
+    reads = []
+    real = led.events
+    monkeypatch.setattr(led, "events", lambda: reads.append(1) or real())
+    _result, queued = _triage(monkeypatch, led, B, C, 10, ["src/y.py"])
+    assert queued is False and len(reads) == 1
+
+
 def test_carry_settings_defaults_and_overrides():
     assert triage.carry_settings(_cfg()) == (True, 24, 7)
     assert triage.carry_settings(

@@ -297,14 +297,16 @@ def carry_settings(cfg) -> tuple[bool, int, int]:
 
 
 def current_run(cfg, ledger, head: str, now_iso: str,
-                pending: carry.Row | None = None) -> carry.Run | None:
+                pending: carry.Row | None = None, events=None) -> carry.Run | None:
     """The carried run ending at `head` (see `aramid.carry`); None when
-    `[triage].carry` is off or nothing is carried there."""
+    `[triage].carry` is off or nothing is carried there. `events`: the
+    ledger's events when the caller has already read them -- one read of a
+    large ledger is the whole cost of this in the post-commit hook."""
     on, _age, window = carry_settings(cfg)
     if not on:
         return None
-    return carry.carried_run(ledger.events(), head=head, now_iso=now_iso,
-                             window_days=window, pending=pending)
+    return carry.carried_run(ledger.events() if events is None else events, head=head,
+                             now_iso=now_iso, window_days=window, pending=pending)
 
 
 def enqueue_run(root: Path, ledger, at: str, run: carry.Run, score: int,
@@ -351,7 +353,10 @@ def _queue_with_carry(root: Path, cfg, ledger, at: str, result: TriageResult,
     triage always had."""
     pending = carry.Row(base=result.base, head=result.head, score=result.score, at=at,
                         paths=tuple(result.paths), queued=False)
-    run = current_run(cfg, ledger, result.head, at, pending=pending)
+    if not carry_settings(cfg)[0]:
+        return None
+    events = ledger.events()        # once: this runs on every commit
+    run = current_run(cfg, ledger, result.head, at, pending=pending, events=events)
     own = result.score >= min_score
     if run is None:
         return None if own else False
@@ -365,7 +370,7 @@ def _queue_with_carry(root: Path, cfg, ledger, at: str, result: TriageResult,
         return True if joined is not None else None    # None: queue it alone, as before
     if not run.holds_code:
         return False
-    if queue.queued_item(queue.materialize_queue(ledger.events())) is not None:
+    if queue.queued_item(queue.materialize_queue(events)) is not None:
         why = "joined"            # the drain runs anyway
     elif run.total >= min_score:
         why = "sum"
