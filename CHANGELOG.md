@@ -12,6 +12,29 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Changed: **commits that score under `[triage].min_score` now reach a drain, so expect more drain items.**
+  Triage scored each commit by itself and forgot a score under the
+  threshold. An ordinary fix to a file it had seen before scores at most
+  25, so a run of such fixes was never mutated, reviewed or fuzzed by a
+  drain: three source fixes shipped in 0.21.2 that way, and two more were
+  committed beside an item that sat queued for twelve hours and was
+  drained without them. Under-threshold commits are now carried and
+  queued together when a later commit queues on its own score, when an
+  item is already queued, when their scores add up to the threshold, or
+  when they are a day old (the drain does that one). The sum, the join
+  and the age rule need the run to change code, not only tests and
+  documentation. An item's priority is the highest single score, never
+  the sum. `aramid status` and `aramid triage` say what is being carried.
+  `[triage].carry = false` restores the old rule; `carry_max_age_hours`
+  (24) and `carry_window_days` (7) tune it. Nothing is stored that was
+  not stored before: the run is read from the triage rows in the ledger.
+- Added: **`aramid triage --queue-carried`** queues what is carried now,
+  whatever it holds, and prints the range or `nothing carried`.
+  `RELEASING.md` now requires an empty queue with nothing carried before
+  a tag.
+- Fixed: `Ledger.compact()` kept only the newest triage row, which would
+  have dropped a carried run. It has no caller, so nothing was lost.
+
 ## [0.21.2] — 2026-11-30
 
 No dependency changed. `ARAMID.md` gained a section, so re-run `aramid init`

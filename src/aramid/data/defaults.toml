@@ -68,6 +68,14 @@ timeout_s = 300
 [triage]
 min_score = 40
 extra_security_paths = []
+# Commits scoring under min_score are carried and queued together later
+# (aramid.carry): false restores "under the threshold is never queued".
+carry = true
+# The drain queues a carried run holding code once its oldest commit is
+# this old; 0 turns the age rule off.
+carry_max_age_hours = 24
+# Commits triaged longer ago than this are not carried.
+carry_window_days = 7
 
 [drain]
 interval_hours = 4

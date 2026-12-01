@@ -824,7 +824,26 @@ Score signals (capped at 100 total):
 The blast-radius signal reads graphite's graph file, `graph-out/graph.json`, directly: each node's `id` and `source_file`, and each edge's `source`, `target` and `source_file`. It counts the distinct nodes outside the touched files that have an edge into them (1 to 2 scores 10, 3 to 9 scores 18, 10 or more scores 25). It does not run `graphite impact` or any other graphite command, so graphite's answer grade does not apply to it, and it does not check how fresh the graph is. A repo with no graph, or one this code cannot read, scores 0 on this signal: that means not measured, not a small blast radius. The score does not record which graphite version built the graph, so the same commit can score differently after a graphite upgrade.
 | survivor | 40 | a changed file holds a recorded mutation survivor, or a changed test is named for its module; or any changed test while an open survivor is not set aside in `.aramid-suppressions.toml` |
 
-An item is enqueued only if its score is at or above `[triage].min_score` (default **40**). A second risky commit while one item is already queued **coalesces** into it rather than creating a second item (base kept, head advances, score takes the max, reasons union).
+A commit is enqueued by itself only if its score is at or above `[triage].min_score` (default **40**). A second risky commit while one item is already queued **coalesces** into it rather than creating a second item (base kept, head advances, score takes the max, reasons union).
+
+**A commit under the threshold is carried, not forgotten.** An ordinary fix to a file triage has seen before scores at most 25, so until 2026-11-30 a run of such fixes never reached a drain however long it got. Triage now reads the under-threshold commits behind the one in hand (from its own records, parent by parent, until one that was queued) and queues the whole run when:
+
+- a commit queues on its own score: the run behind it goes into the same item;
+- an item is already queued and the new commit changes code: it joins that item, since the drain will run anyway;
+- the run's scores add up to `min_score`: one item for the whole run. Its priority is the highest single score (at least `min_score`), never the sum;
+- the run is `[triage].carry_max_age_hours` old (default **24**): the next drain queues it;
+- you ask: `aramid triage --queue-carried` queues it now. Do this before a release tag.
+
+The sum, the join and the age rule apply only to a run that changes code: at least one file that is neither a test nor prose (`.md`, `.rst`, `.txt`). A run of tests and documentation alone waits for a commit that queues, or for `--queue-carried`. `aramid triage` prints `below threshold; carrying 25 of 40 over 1 commit(s)`, and `aramid status` shows `queue: empty | carrying 1 commit(s), score 25 of 40, oldest 3h | ...`. The item says why it was queued, for example `carried: 2 commit(s) under the threshold since 14d5a61959db (scores 25 + 25)`.
+
+```toml
+[triage]
+carry = true               # false: a commit under min_score is never queued (the rule before 2026-11-30)
+carry_max_age_hours = 24   # 0: no age rule
+carry_window_days = 7      # commits triaged longer ago than this are not carried
+```
+
+Expect somewhat more drain items than before: roughly one for every two ordinary fixes.
 
 ### The scheduled drain
 

@@ -130,6 +130,9 @@ threshold are config-tunable:
 Default `min_score = 40`. Sub-threshold commits are logged (one triage event,
 visible in `status`) but not queued. Scores clamp to 100.
 
+> Superseded in part 2026-11-30: a sub-threshold commit is now carried and
+> queued with its neighbours. See `2026-11-30-triage-carry-design.md`.
+
 ## 4. Data model
 
 Five new ledger event types, same append-only + replay discipline as Phase 1:

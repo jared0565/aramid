@@ -47,6 +47,24 @@ normalised form into the wheel. Either spelling is fine in `__version__`.
    Any run on the exact commit counts, so a tag run that lost a runner does
    not fail a commit that was green on `main`.
 
+   **Then check that nothing is waiting for a drain.** `aramid status` must
+   read `queue: empty` with no `carrying` segment. A fix that scores under
+   `[triage].min_score` is carried, not queued, and the release commit itself
+   is one more of those; 0.21.2 shipped three source fixes that no drain had
+   mutated, reviewed or fuzzed. If the line says `carrying ...`, or an item
+   is queued:
+
+   ```bash
+   aramid triage --queue-carried     # queues what is carried; says so, or "nothing carried"
+   aramid drain --repo .             # or wait for the scheduled drain
+   aramid status                     # queue: empty, and read the open findings
+   ```
+
+   A finding that drain raises is fixed, or accepted by the operator, before
+   the tag. The first release that carries this rule cannot follow it with
+   the installed tool, which predates the flag: run it from the source tree
+   for that one release.
+
 5. **Tag and push the tag:**
 
    ```bash
