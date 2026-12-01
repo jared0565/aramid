@@ -145,3 +145,22 @@ def test_reason_strings():
 def test_age_hours():
     one = _run([_row(A, B, at="2026-11-29T10:00:00+00:00")], B)
     assert carry.age_hours(one, NOW) == 26
+
+
+def _run_at(at):
+    return carry.Run(rows=(carry.Row(base=A, head=B, score=25, at=at,
+                                     paths=("src/x.py",), queued=False),))
+
+
+def test_age_is_zero_when_a_time_cannot_be_read():
+    # Zero, so an unreadable row can never look a day old to the drain.
+    assert carry.age_hours(_run_at("not a time"), NOW) == 0
+    assert carry.age_hours(_run_at("2026-11-29T10:00:00+00:00"), "not a time") == 0
+
+
+def test_age_is_zero_when_one_time_has_a_zone_and_the_other_has_none():
+    assert carry.age_hours(_run_at("2026-11-29T10:00:00"), NOW) == 0
+
+
+def test_age_is_never_negative():
+    assert carry.age_hours(_run_at("2026-12-05T10:00:00+00:00"), NOW) == 0
