@@ -234,12 +234,14 @@ def test_scheduled_drain_line_probes_schtasks_on_windows_and_the_crontab_elsewhe
 
 def _task_xml(interval, limit):
     """What `schtasks /Query /XML` printed for the live task, trimmed to the
-    two elements the line reads. Task Scheduler normalises a duration when
+    two elements the line reads, at the priority install writes today (the
+    priority note has its own tests). Task Scheduler normalises a duration when
     it stores it: PT235M registered reads back PT3H55M (measured
     2026-09-28 on a disabled throwaway task)."""
     return ("<Task><Triggers><TimeTrigger><Repetition>"
             f"<Interval>{interval}</Interval></Repetition></TimeTrigger></Triggers>"
-            f"<Settings><ExecutionTimeLimit>{limit}</ExecutionTimeLimit></Settings></Task>")
+            f"<Settings><ExecutionTimeLimit>{limit}</ExecutionTimeLimit>"
+            "<Priority>4</Priority></Settings></Task>")
 
 
 def test_scheduled_drain_line_names_a_task_installed_before_its_time_limit_was_fixed(monkeypatch):
@@ -345,11 +347,15 @@ def test_scheduled_drain_line_says_disabled_when_the_task_or_its_cron_line_is_of
         monkeypatch.setattr(subprocess, "run",
                             lambda argv, **kw: SimpleNamespace(returncode=0, stdout=xml))
 
+    # That task had no <Priority> either, so it also ran below normal
+    # (test_schedule_priority.py); the capture is kept as it was read.
+    priority = ("it runs at below-normal priority (7), which slows every test run the "
+                "drain starts; re-run `aramid schedule install`")
     answer(_DISABLED_TASK_XML)
     assert status._scheduled_drain_line() == (
-        _DISABLED_LINE + "run `schtasks /change /tn aramid-drain /enable`")
+        _DISABLED_LINE + "run `schtasks /change /tn aramid-drain /enable` -- " + priority)
     answer(_DISABLED_TASK_XML.replace("    <Enabled>false</Enabled>\n", ""))
-    assert status._scheduled_drain_line() == "scheduled drain: installed"
+    assert status._scheduled_drain_line() == "scheduled drain: installed -- " + priority
     answer(schedule_mod.render_task_xml(Path("C:/Python314/python.exe"), 4,
                                         "2026-09-28T15:00:00"))
     assert status._scheduled_drain_line() == "scheduled drain: installed", \

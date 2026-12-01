@@ -24,6 +24,19 @@ from aramid import drain_limits, toolpath
 
 TASK_NAME = "aramid-drain"
 
+# Task Scheduler registers a task at priority 7 -- below normal -- unless the
+# XML says otherwise, and every consumer subprocess inherits it. Measured
+# 2026-12-01 on pivot-parlor's `npm test` in the drain's own kind of worktree,
+# ten runs: at priority 7 it failed three times of three, with 14 to 25 tests
+# past the runner's 5 s default and two to four times the test time; at
+# normal priority it passed five times of seven (2 and 5 such tests in the
+# other two -- that suite is near its limit by itself). The scheduled drain
+# called its baseline failing three drains running. A task registered at 4
+# read back as base priority 8 (normal), one at 7 as 6; a task at 7 or more
+# is the one `stale_priority_note` names.
+TASK_PRIORITY = 4
+_BELOW_NORMAL_FROM = 7
+
 # <Arguments> below carries `-P`. The rationale -- and the MEASURED cwd this
 # task actually runs from -- is at render_cron_line, next to the cron line
 # that carries the same flag for a different severity of the same reason.
@@ -48,6 +61,7 @@ _XML_TEMPLATE = """<?xml version="1.0" encoding="UTF-16"?>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>{limit}</ExecutionTimeLimit>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <Priority>{priority}</Priority>
   </Settings>
   <Actions Context="Author">
     <Exec>
@@ -66,7 +80,7 @@ def render_task_xml(interpreter: Path, interval_hours: int, start_boundary: str)
     # the drain's own deadline -- the order drain_limits keeps.
     return _XML_TEMPLATE.format(start=start_boundary, hours=interval_hours,
                                 limit=drain_limits.task_limit_iso(interval_hours),
-                                interpreter=str(interpreter))
+                                priority=TASK_PRIORITY, interpreter=str(interpreter))
 
 
 def start_boundary(installed_xml: str | None, now: datetime, interval_hours: int) -> str:
@@ -176,6 +190,28 @@ def stale_limit_note(task_xml: str) -> str | None:
     return (f"its time limit {limit.group(1).strip()} predates the drain's own deadline; "
             f"re-run `aramid schedule install` (limit should be "
             f"{drain_limits.task_limit_iso(hours)})")
+
+
+def stale_priority_note(task_xml: str) -> str | None:
+    """What `status` appends when the INSTALLED task runs below normal
+    priority: one registered before `install` wrote <Priority>, which keeps
+    the scheduler's default of 7 until `schedule install` is re-run. Read
+    back, such a task has no <Priority> element at all (the live task,
+    2026-12-01), so a missing one inside <Settings> is 7. None with no
+    <Settings> or an unreadable number -- say nothing rather than guess --
+    and for a number under 7, which someone chose."""
+    settings = re.search(r"<Settings>(.*?)</Settings>", task_xml or "", re.S)
+    if settings is None:
+        return None
+    found = re.search(r"<Priority>([^<]*)</Priority>", settings.group(1))
+    try:
+        priority = int(found.group(1)) if found else _BELOW_NORMAL_FROM
+    except ValueError:
+        return None
+    if priority < _BELOW_NORMAL_FROM:
+        return None
+    return (f"it runs at below-normal priority ({priority}), which slows every test run "
+            "the drain starts; re-run `aramid schedule install`")
 
 
 # The command that turns a disabled task back on and changes nothing else --

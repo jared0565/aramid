@@ -511,7 +511,11 @@ def _scheduled_drain_line() -> str:
                 task_xml = getattr(cp, "stdout", "") or ""
                 # FN-14: a task installed before the time-limit fix is killed
                 # at the hour until re-installed; say so where it is seen.
-                note = schedule_mod.stale_limit_note(task_xml)
+                # 2026-12-01: so is one installed before the priority was
+                # set, which runs every consumer's tests below normal.
+                note = "; ".join(n for n in (schedule_mod.stale_limit_note(task_xml),
+                                             schedule_mod.stale_priority_note(task_xml))
+                                 if n) or None
                 # 2026-11-20: a disabled task read `installed` for 12 hours
                 # while three drains did not run. A query that succeeds
                 # says the task exists, not that it will fire.

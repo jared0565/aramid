@@ -12,6 +12,24 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Fixed: **on Windows the scheduled drain ran every consumer at below-normal priority; re-run `aramid schedule install`.**
+  Task Scheduler registers a task at priority 7 unless its XML says
+  otherwise, and `schedule install` never said. Everything the drain
+  starts inherits it. Measured on one consumer's `npm test`, in the
+  drain's own kind of worktree, ten runs: from a priority-7 task it
+  failed three times of three, with 14 to 25 tests past the test runner's
+  5-second default and two to four times the test time; at normal
+  priority it passed five times of seven, with 2 and 5 such tests in the
+  other two, so that suite is also close to its limit by itself. The
+  scheduled drain called its baseline failing at three drains running,
+  exited 2 each time, then gave up on the item, which got no JS mutation
+  coverage. `schedule install` now writes `<Priority>4</Priority>`
+  (normal), read back from a real task as base priority 8 against 6. An
+  installed task is not
+  changed until you re-run `aramid schedule install` (the cadence is
+  kept); until then `aramid status` says so on its `scheduled drain:`
+  line. cron is not affected.
+
 ## [0.21.3] — 2026-12-01
 
 No dependency changed, and nothing `aramid init` writes changed, so there is
