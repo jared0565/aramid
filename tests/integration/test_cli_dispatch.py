@@ -245,15 +245,18 @@ def test_override_dispatch(monkeypatch):
 def test_triage_dispatch_maps_budget(monkeypatch):
     calls = []
     monkeypatch.setattr(cli, "cmd_triage",
-                         lambda root, rev="HEAD", budget=None: calls.append((rev, budget)) or 0)
+                         lambda root, rev="HEAD", budget=None, queue_carried=False:
+                         calls.append((rev, budget, queue_carried)) or 0)
     assert cli.main(["triage", "--budget", "15"]) == 0
-    assert calls == [("HEAD", 15.0)]
+    assert cli.main(["triage", "--queue-carried"]) == 0
+    assert calls == [("HEAD", 15.0, False), ("HEAD", None, True)]
 
 
 def test_triage_dispatch_defaults_no_budget(monkeypatch):
     calls = []
     monkeypatch.setattr(cli, "cmd_triage",
-                         lambda root, rev="HEAD", budget=None: calls.append((rev, budget)) or 0)
+                         lambda root, rev="HEAD", budget=None, queue_carried=False:
+                         calls.append((rev, budget)) or 0)
     assert cli.main(["triage", "abc123"]) == 0
     assert calls == [("abc123", None)]
 

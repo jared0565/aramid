@@ -236,6 +236,9 @@ Two invariants worth keeping in mind when touching this:
 |---|---|---|---|
 | `min_score` | int | `40` | Zero-token triage score threshold; items scoring ≥ this are queued for drain. |
 | `extra_security_paths` | list[str] | `[]` | Additional path globs treated as security-sensitive on top of built-in heuristics. |
+| `carry` | bool | `true` | Commits scoring under `min_score` are carried and queued together later (by sum, by joining a queued item, with a commit that queues on its own score, by age, or by `aramid triage --queue-carried`). `false`: a commit under the threshold is never queued, the rule before 2026-11-30. |
+| `carry_max_age_hours` | int | `24` | The drain queues a carried run that holds code once its oldest commit was triaged this long ago. `0` turns the age rule off. |
+| `carry_window_days` | int | `7` | Commits triaged longer ago than this are not carried. `0` or less carries nothing. |
 
 ### `[drain]`
 

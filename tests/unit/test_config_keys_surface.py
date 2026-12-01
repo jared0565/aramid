@@ -110,6 +110,9 @@ KNOWN = {
     "timeouts.pre_push": "number",
     "timeouts.stall_s": "number",
     "triage": "table",
+    "triage.carry": "boolean",
+    "triage.carry_max_age_hours": "number",
+    "triage.carry_window_days": "number",
     "triage.extra_security_paths": "list",
     "triage.min_score": "number",
 }
