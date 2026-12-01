@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from aramid import config as config_mod
-from aramid import carry, gitutil, queue
+from aramid import carry, diagnostics, gitutil, queue
 from aramid.fingerprint import normalize_path
 
 PATH_WEIGHT = 30
@@ -426,7 +426,12 @@ def run_triage(root: Path, cfg, ledger, base: str | None, head: str,
     min_score = int(cfg.triage.get("min_score", 40))
     try:
         queued = _queue_with_carry(root, cfg, ledger, at, result, min_score)
-    except Exception:
+    except Exception as exc:
+        # Fails toward the old rule, and says so: a carry step that raised
+        # on every commit would otherwise look exactly like "nothing to
+        # carry", which is the gap this exists to close.
+        diagnostics.note_failed(
+            "triage", "carried run not read, commit queued on its own score only", exc)
         queued = None
     if queued is None:
         queued = result.score >= min_score

@@ -206,12 +206,16 @@ def test_carry_off_is_todays_behaviour(monkeypatch, led):
     assert _item(led).base == C
 
 
-def test_a_failure_while_reading_the_run_falls_back_to_todays_behaviour(monkeypatch, led):
+def test_a_failure_while_reading_the_run_falls_back_to_todays_behaviour(
+        monkeypatch, led, capsys):
     def broken(*a, **k):
         raise RuntimeError("boom")
     monkeypatch.setattr(triage.carry, "carried_run", broken)
     _result, queued = _triage(monkeypatch, led, A, B, 25, ["src/x.py"])
     assert queued is False
+    assert capsys.readouterr().err.splitlines() == [
+        "aramid: triage: carried run not read, commit queued on its own score only: "
+        "RuntimeError: boom"]
     _result, queued = _triage(monkeypatch, led, B, C, 70, ["src/auth.py"])
     assert queued is True and _item(led).base == B
     assert _newest_row(led, C)["queued"] is True
