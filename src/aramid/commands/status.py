@@ -12,7 +12,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from aramid import config as config_mod
-from aramid import cpu_cap, gitutil
+from aramid import carry, cpu_cap, gitutil, triage
 from aramid import health
 from aramid import review
 from aramid import toolpath
@@ -373,17 +373,38 @@ def _llm_lines(cfg: config_mod.Config, state: dict) -> list[str]:
 
 # --- Phase 2a: queue / drain / registry / schedule (spec section 2) ---
 
-def _queue_lines(ledger: Ledger) -> list[str]:
+def _carrying_segment(root, cfg, ledger: Ledger, *, now_iso: str | None = None) -> str | None:
+    """What triage is carrying at HEAD toward `[triage].min_score`: commits
+    scored under it that nothing has queued yet (`aramid.carry`). None when
+    nothing holding code is carried -- and when it cannot be read: this is
+    one segment of one line, and `status` must still print the rest."""
+    try:
+        head = gitutil.rev_sha(root, "HEAD")
+        if head is None:
+            return None
+        now_iso = now_iso or datetime.now(timezone.utc).isoformat()
+        run = triage.current_run(cfg, ledger, head, now_iso)
+        if run is None or not run.holds_code:
+            return None
+        return (f"carrying {len(run.rows)} commit(s), score {run.total} of "
+                f"{int(cfg.triage.get('min_score', 40))}, "
+                f"oldest {carry.age_hours(run, now_iso)}h")
+    except Exception:
+        return None
+
+
+def _queue_lines(ledger: Ledger, carrying: str | None = None) -> list[str]:
     from aramid import queue as queue_mod
 
     items = queue_mod.materialize_queue(ledger.events())
     queued = [i for i in items.values() if i.state == queue_mod.QUEUED]
     drained_n = sum(1 for i in items.values() if i.state == queue_mod.DRAINED)
     expired_n = sum(1 for i in items.values() if i.state == queue_mod.EXPIRED)
+    carried = f"{carrying} | " if carrying else ""
 
     if not queued:
-        if drained_n or expired_n:
-            return [f"queue: empty | {drained_n} drained | {expired_n} expired"]
+        if drained_n or expired_n or carrying:
+            return [f"queue: empty | {carried}{drained_n} drained | {expired_n} expired"]
         return ["queue: empty"]
 
     q = queued[0]
@@ -394,7 +415,7 @@ def _queue_lines(ledger: Ledger) -> list[str]:
     deferral = (f", deferred {q.deferred}x: {q.deferred_reason}"
                 if q.deferred else "")
     lines = [f"queue: {len(queued)} queued (score {q.score}, {age_h}h old{deferral}) | "
-             f"{drained_n} drained | {expired_n} expired"]
+             f"{carried}{drained_n} drained | {expired_n} expired"]
     lines.extend(f"  {reason}" for reason in q.reasons)
     return lines
 
@@ -618,7 +639,7 @@ def cmd_status(root) -> int:
         lines.extend(_llm_lines(cfg, state))
 
         # --- Phase 2a: queue / drain / registry / schedule (spec section 2) ---
-        lines.extend(_queue_lines(ledger))
+        lines.extend(_queue_lines(ledger, _carrying_segment(root, cfg, ledger)))
         lines.extend(_unfittable_retest_lines(root, cfg, ledger))
         lines.append(_last_drain_line(ledger))
         lines.append(_registry_line(root))
