@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from aramid import config as config_mod
-from aramid import gitutil, queue
+from aramid import carry, gitutil, queue
 from aramid.fingerprint import normalize_path
 
 PATH_WEIGHT = 30
@@ -289,15 +289,91 @@ def score(root: Path, base: str | None, head: str, cfg, ledger, *,
                         base=base, head=head, paths=tuple(paths))
 
 
+def carry_settings(cfg) -> tuple[bool, int, int]:
+    """`[triage]`: (carry, carry_max_age_hours, carry_window_days)."""
+    t = cfg.triage
+    return (bool(t.get("carry", True)), int(t.get("carry_max_age_hours", 24)),
+            int(t.get("carry_window_days", 7)))
+
+
+def current_run(cfg, ledger, head: str, now_iso: str,
+                pending: carry.Row | None = None) -> carry.Run | None:
+    """The carried run ending at `head` (see `aramid.carry`); None when
+    `[triage].carry` is off or nothing is carried there."""
+    on, _age, window = carry_settings(cfg)
+    if not on:
+        return None
+    return carry.carried_run(ledger.events(), head=head, now_iso=now_iso,
+                             window_days=window, pending=pending)
+
+
+def enqueue_run(root: Path, ledger, at: str, run: carry.Run, score: int,
+                reasons: list[str]) -> queue.QueueItem:
+    """Queue `run`'s whole range. Into an item that is already queued, the
+    range must still hold the run: when the run starts at neither end of
+    the item, one git question -- does the run start BEFORE the item? --
+    and if so the item's base moves back to the run's. If not, advancing
+    the head is enough, as it always was for a coalesce: `item.base..head`
+    holds every commit the item's base cannot reach."""
+    existing = queue.queued_item(queue.materialize_queue(ledger.events()))
+    pull = None
+    if existing is not None and run.base is not None and existing.base is not None \
+       and run.base not in (existing.base, existing.head) \
+       and gitutil.is_ancestor(root, run.base, existing.base):
+        pull = run.base
+    return queue.enqueue(ledger, at, run.base, run.head, score, reasons, pull_base=pull)
+
+
+def _queue_with_carry(root: Path, cfg, ledger, at: str, result: TriageResult,
+                      min_score: int) -> bool | None:
+    """The carry rules for one scored commit (spec 2026-11-30, "When it
+    queues"). True/False: queued or not. None: carry is off, or this commit
+    is already covered or outside the window -- the caller applies the rule
+    triage always had."""
+    pending = carry.Row(base=result.base, head=result.head, score=result.score, at=at,
+                        paths=tuple(result.paths), queued=False)
+    run = current_run(cfg, ledger, result.head, at, pending=pending)
+    own = result.score >= min_score
+    if run is None:
+        return None if own else False
+    reasons = list(result.reasons)
+    if own:
+        if len(run.rows) == 1:
+            return None
+        behind = carry.Run(rows=run.rows[1:])
+        enqueue_run(root, ledger, at, run, result.score,
+                    [*reasons, carry.reason(behind, why="own")])
+        return True
+    if not run.holds_code:
+        return False
+    if queue.queued_item(queue.materialize_queue(ledger.events())) is not None:
+        why = "joined"            # the drain runs anyway
+    elif run.total >= min_score:
+        why = "sum"
+    else:
+        return False
+    enqueue_run(root, ledger, at, run, max(run.top, min_score),
+                [*reasons, carry.reason(run, why=why)])
+    return True
+
+
 def run_triage(root: Path, cfg, ledger, base: str | None, head: str,
                at: str) -> tuple[TriageResult, bool]:
     """Single orchestration entry point shared by `aramid triage` and the
     drain sweep: score, always record the triage event (the sweep resumes
-    from its head), enqueue only at/above min_score."""
+    from its head), enqueue at/above min_score -- and, since 2026-11-30,
+    when the under-threshold commits behind this one make it worth a drain
+    together (`_queue_with_carry`). A failure in the carry rules costs only
+    them: the commit is then queued or not on its own score, as before."""
     result = score(root, base, head, cfg, ledger)
     min_score = int(cfg.triage.get("min_score", 40))
-    queued = result.score >= min_score
-    if queued:
-        queue.enqueue(ledger, at, base, head, result.score, list(result.reasons))
+    try:
+        queued = _queue_with_carry(root, cfg, ledger, at, result, min_score)
+    except Exception:
+        queued = None
+    if queued is None:
+        queued = result.score >= min_score
+        if queued:
+            queue.enqueue(ledger, at, base, head, result.score, list(result.reasons))
     queue.record_triage(ledger, at, base, head, result.score, queued, list(result.paths))
     return result, queued

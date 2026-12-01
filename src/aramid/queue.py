@@ -123,16 +123,20 @@ def queued_item(items: dict[str, QueueItem]) -> QueueItem | None:
 
 
 def enqueue(ledger: Ledger, at: str, base: str | None, head: str,
-            score: int, reasons: list[str]) -> QueueItem:
+            score: int, reasons: list[str], *, pull_base: str | None = None) -> QueueItem:
+    """`pull_base` moves an ALREADY-QUEUED item's base back, for a carried
+    run that starts before it (triage decides, with git, that it does); a
+    new item takes `base` as given and ignores it."""
     existing = queued_item(materialize_queue(ledger.events()))
     if existing is not None:
         merged_reasons = sorted(set(existing.reasons) | set(reasons))
+        kept_base = pull_base if pull_base is not None else existing.base
         payload = {"absorbed": f"{base}..{head}" if base else head,
-                   "base": existing.base, "head": head,
+                   "base": kept_base, "head": head,
                    "score": max(existing.score, score), "reasons": merged_reasons}
         ledger.append(Event(EventType.QUEUE_ITEM_COALESCED, uuid.uuid4().hex, at,
                             finding_id=existing.id, payload=payload))
-        return QueueItem(id=existing.id, base=existing.base, head=head,
+        return QueueItem(id=existing.id, base=kept_base, head=head,
                          score=max(existing.score, score),
                          reasons=tuple(merged_reasons), state=QUEUED,
                          created_at=existing.created_at, updated_at=at)
