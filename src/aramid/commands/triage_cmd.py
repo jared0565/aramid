@@ -47,7 +47,43 @@ def _watchdog_kill(budget: float) -> None:
     os._exit(3)
 
 
-def cmd_triage(root, rev: str = "HEAD", budget: float | None = None) -> int:
+def _queue_carried(repo: Path) -> int:
+    """`aramid triage --queue-carried`: queue the under-threshold commits
+    carried at HEAD now, whatever they hold and however young -- what a
+    release needs before its tag (RELEASING.md). Scores nothing."""
+    cfg = config_mod.load_config(repo)
+    ledger = Ledger(repo / ".aramid" / "ledger.db")
+    try:
+        got = triage.queue_carried(repo, cfg, ledger, _now(), why="request")
+    finally:
+        ledger.close()
+    if got is None:
+        print("aramid triage: nothing carried")
+        return 0
+    item, run = got
+    base = item.base[:12] if item.base else "(root)"
+    print(f"aramid triage: queued {base}..{item.head[:12]}: "
+          f"{len(run.rows)} commit(s) carried, score {item.score}")
+    return 0
+
+
+def _state(repo: Path, cfg, ledger, head: str, queued: bool) -> str:
+    """`queued`, `below threshold`, or the latter with what is now carried
+    toward the threshold. Reading the run must never cost the line."""
+    if queued:
+        return "queued"
+    try:
+        run = triage.current_run(cfg, ledger, head, _now())
+        if run is not None and run.holds_code:
+            return (f"below threshold; carrying {run.total} of "
+                    f"{int(cfg.triage.get('min_score', 40))} over {len(run.rows)} commit(s)")
+    except Exception as exc:
+        print(f"aramid: triage: the carried run was not read: {exc}", file=sys.stderr)
+    return "below threshold"
+
+
+def cmd_triage(root, rev: str = "HEAD", budget: float | None = None,
+               queue_carried: bool = False) -> int:
     timer = None
     if budget is not None:
         timer = threading.Timer(budget, _watchdog_kill, args=(budget,))
@@ -60,6 +96,8 @@ def cmd_triage(root, rev: str = "HEAD", budget: float | None = None) -> int:
             except gitutil.NotARepo:
                 print("aramid: triage: not a git repository", file=sys.stderr)
                 return 3
+            if queue_carried:
+                return _queue_carried(repo)
             if ".." in rev:
                 base_rev, head_rev = rev.split("..", 1)
                 base = gitutil.rev_sha(repo, base_rev)
@@ -77,9 +115,9 @@ def cmd_triage(root, rev: str = "HEAD", budget: float | None = None) -> int:
             ledger = Ledger(repo / ".aramid" / "ledger.db")
             try:
                 result, queued = triage.run_triage(repo, cfg, ledger, base, head, _now())
+                state = _state(repo, cfg, ledger, head, queued)
             finally:
                 ledger.close()
-            state = "queued" if queued else "below threshold"
             print(f"aramid triage: {head[:7]} score {result.score} ({state}); "
                   f"{'; '.join(result.reasons) or 'no signals'}")
             return 0

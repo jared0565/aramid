@@ -226,8 +226,10 @@ def test_triage_defaults_to_head_with_no_budget(monkeypatch):
 
     assert cli.main(["triage"]) == RC
     assert cli.main(["triage", "abc123", "--budget", "2.5"]) == RC
-    assert calls == [((_root(), "HEAD"), {"budget": None}),
-                     ((_root(), "abc123"), {"budget": 2.5})]
+    assert cli.main(["triage", "--queue-carried"]) == RC
+    assert calls == [((_root(), "HEAD"), {"budget": None, "queue_carried": False}),
+                     ((_root(), "abc123"), {"budget": 2.5, "queue_carried": False}),
+                     ((_root(), "HEAD"), {"budget": None, "queue_carried": True})]
 
 
 def test_drain_targets_this_repo_a_named_repo_or_every_repo(monkeypatch):

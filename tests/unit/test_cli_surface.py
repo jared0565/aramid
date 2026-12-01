@@ -74,7 +74,7 @@ SURFACE = {
     "resolvers": ["--json"],
     "schedule": ["<action>", "<action>=install", "<action>=remove", "<action>=status"],
     "status": [],
-    "triage": ["--budget", "<rev>"],
+    "triage": ["--budget", "--queue-carried", "<rev>"],
     "uninstall": ["<path>"],
     "update-rules": [],
 }

@@ -519,10 +519,11 @@ The per-repo session handover: an agent writes one before a restart or a long pa
 ### `aramid mutation-score [--json]`
 Advisory per-function mutation-score and regression report. `--json` prints the machine-readable form. Advisory: a regression never changes the exit (section 5).
 
-### `aramid triage [rev] [--budget SECONDS]`
-Score one commit (or `A..B` range) and enqueue it if risky.
+### `aramid triage [rev] [--budget SECONDS] [--queue-carried]`
+Score one commit (or `A..B` range) and enqueue it if risky. A commit under `[triage].min_score` is carried: the line reads `below threshold; carrying 25 of 40 over 1 commit(s)` when the carried run holds code.
 - `rev` (positional, optional, default `HEAD`).
 - `--budget SECONDS` (float, default `None`) — wall-clock watchdog via a daemon `threading.Timer`; on expiry, hard-kills with `os._exit(3)`. Unbounded without `--budget`.
+- `--queue-carried` — score nothing; queue the under-threshold commits carried at HEAD now, whatever they hold and however young, and print `aramid triage: queued <base>..<head>: N commit(s) carried, score S`, or `aramid triage: nothing carried`. Joins an item that is already queued. For use before a release tag (`RELEASING.md`). HEAD must have been triaged (the post-commit hook, or a drain's sweep, does that).
 
 ### `aramid drain [--all | --repo PATH] [--dry-run] [--max-items N]`
 Sweep registered repos, catch-up-triage, pop the highest-scored queued item(s), run consumers, record results.

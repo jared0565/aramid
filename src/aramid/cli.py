@@ -133,6 +133,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_triage.add_argument("--budget", type=float, default=None,
                           help="wall-clock watchdog in seconds; on expiry triage "
                                "self-kills with exit 3 (used by the post-commit shim)")
+    p_triage.add_argument("--queue-carried", action="store_true",
+                          help="queue the under-threshold commits carried at HEAD now, "
+                               "without scoring anything (before a release tag)")
 
     p_drain = sub.add_parser(
         "drain", help="sweep registered repos, pop queued items, consume",
@@ -429,7 +432,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_mutation_score(root, as_json=args.json)
 
     if args.command == "triage":
-        return cmd_triage(root, args.rev, budget=args.budget)
+        return cmd_triage(root, args.rev, budget=args.budget,
+                          queue_carried=args.queue_carried)
 
     if args.command == "drain":
         targets = [] if args.all else ([args.repo] if args.repo else [str(root)])
