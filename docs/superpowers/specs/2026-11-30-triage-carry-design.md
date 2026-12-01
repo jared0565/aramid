@@ -1,7 +1,7 @@
 # Triage carry: under-threshold code changes still reach a drain
 
 Status: APPROVED by the operator 2026-11-30 ("proceed with 1"; after the
-audit below, "add it. And also go"). Revision 2, which folds in the audit.
+audit below, "add it. And also go"). Revision 2, which folds in the audit. Released in 0.21.3.
 
 ## Why
 

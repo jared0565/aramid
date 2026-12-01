@@ -12,6 +12,12 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.21.3] — 2026-12-01
+
+No dependency changed, and nothing `aramid init` writes changed, so there is
+nothing to re-run. Anything measured against an older version is a lead, not
+a fact. What changes for an existing repo:
+
 - Changed: **commits that score under `[triage].min_score` now reach a drain, so expect more drain items.**
   Triage scored each commit by itself and forgot a score under the
   threshold. An ordinary fix to a file it had seen before scores at most
@@ -7641,7 +7647,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.2...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.3...HEAD
+[0.21.3]: https://github.com/jared0565/aramid/releases/tag/v0.21.3
 [0.21.2]: https://github.com/jared0565/aramid/releases/tag/v0.21.2
 [0.21.1]: https://github.com/jared0565/aramid/releases/tag/v0.21.1
 [0.21.0]: https://github.com/jared0565/aramid/releases/tag/v0.21.0
