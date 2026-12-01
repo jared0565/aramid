@@ -284,9 +284,10 @@ def test_kill_tree_off_windows_kills_the_process_group_with_sigkill(monkeypatch)
                         raising=False)
     monkeypatch.setattr(base.os, "killpg", lambda pgid, sig: calls.append(("killpg", pgid, sig)),
                         raising=False)
+    monkeypatch.setattr(base.time, "sleep", lambda s: calls.append(("sleep", s)))
     proc = SimpleNamespace(pid=77, kill=lambda: calls.append(("kill",)))
     base._kill_tree(proc)
-    assert calls == [("getpgid", 77), ("killpg", 4242, 9)]
+    assert calls[:2] == [("getpgid", 77), ("killpg", 4242, 9)]
 
     def refuse(pid):
         raise ProcessLookupError(pid)
@@ -294,6 +295,55 @@ def test_kill_tree_off_windows_kills_the_process_group_with_sigkill(monkeypatch)
     calls.clear()
     base._kill_tree(proc)
     assert calls == [("kill",)], "no group: the process itself is killed"
+
+
+def _group_kill(monkeypatch, answers):
+    """Run the POSIX branch against a `killpg` that gives `answers` in turn
+    (None = delivered, an exception = raised); returns what was called."""
+    calls = []
+    left = list(answers)
+
+    def killpg(pgid, sig):
+        calls.append(("killpg", pgid, sig))
+        answer = left.pop(0)
+        if answer is not None:
+            raise answer
+    monkeypatch.setattr(base, "_WIN", False)
+    monkeypatch.setattr(base.os, "getpgid", lambda pid: 4242, raising=False)
+    monkeypatch.setattr(base.os, "killpg", killpg, raising=False)
+    monkeypatch.setattr(base.time, "sleep", lambda s: calls.append(("sleep", s)))
+    base._kill_tree(SimpleNamespace(pid=77, kill=lambda: calls.append(("kill",))))
+    return calls
+
+
+def test_the_group_is_signalled_again_after_the_first_kill(monkeypatch):
+    """One `killpg` can miss a process that is being started as the signal
+    is delivered: macOS CI, 2026-12-01, run 46662856875 attempt 2 -- the
+    last of 14 grandchildren started around the drain's deadline was still
+    writing its heartbeat after the drain had exited. The group is
+    signalled twice more, a little later each time."""
+    assert _group_kill(monkeypatch, [None, None, None]) == [
+        ("killpg", 4242, 9),
+        ("sleep", 0.02), ("killpg", 4242, 9),
+        ("sleep", 0.05), ("killpg", 4242, 9)]
+    assert base._REKILL_GAPS_S == (0.02, 0.05)
+
+
+def test_the_repeat_stops_once_the_group_is_gone(monkeypatch):
+    assert _group_kill(monkeypatch, [None, ProcessLookupError(4242)]) == [
+        ("killpg", 4242, 9), ("sleep", 0.02), ("killpg", 4242, 9)]
+
+
+def test_a_refused_repeat_is_not_a_failed_kill(monkeypatch):
+    # The first signal was delivered; a later refusal must not fall through
+    # to `proc.kill()` as if the group had never been reached.
+    assert _group_kill(monkeypatch, [None, PermissionError(1, "no")]) == [
+        ("killpg", 4242, 9), ("sleep", 0.02), ("killpg", 4242, 9)]
+
+
+def test_a_first_kill_that_fails_still_kills_the_process_itself(monkeypatch):
+    assert _group_kill(monkeypatch, [PermissionError(1, "no")]) == [
+        ("killpg", 4242, 9), ("kill",)]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe's limit applies to .cmd/.bat programs on Windows")

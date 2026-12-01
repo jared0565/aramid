@@ -411,9 +411,32 @@ def _kill_tree(proc: subprocess.Popen):
                 toolpath.launchable(["taskkill", "/T", "/F", "/PID", str(proc.pid)]),
                 capture_output=True)
         else:
-            os.killpg(os.getpgid(proc.pid), 9)
+            pgid = os.getpgid(proc.pid)
+            os.killpg(pgid, 9)
+            _rekill_group(pgid)
     except Exception:
         proc.kill()
+
+
+# One `killpg` can miss a process that is being started as the signal is
+# delivered. macOS CI, 2026-12-01 (run 46662856875, attempt 2): of 14
+# grandchildren started 20 ms apart around the drain's deadline, the last was
+# still writing its heartbeat after the drain had exited. What the first
+# signal killed can start nothing more, so a later one meets only what the
+# first missed. Bounded and short: this also runs for every tool timeout.
+_REKILL_GAPS_S = (0.02, 0.05)
+
+
+def _rekill_group(pgid: int) -> None:
+    for gap in _REKILL_GAPS_S:
+        time.sleep(gap)
+        try:
+            os.killpg(pgid, 9)
+        except OSError:
+            # ProcessLookupError: the group is gone, which is the aim. Any
+            # other refusal: the first signal was delivered, so this is not
+            # a kill that failed -- no `proc.kill()` fallback for it.
+            return
 
 
 # FN-14: every child aramid's launchers have alive, as a kill callable --
