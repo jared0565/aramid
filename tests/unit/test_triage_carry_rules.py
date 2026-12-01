@@ -232,6 +232,37 @@ def test_a_commit_that_is_only_carried_reads_the_ledger_once(monkeypatch, led):
     assert queued is False and len(reads) == 1
 
 
+# --- the threshold itself. Two mutants survived the drain of 9a145a2..7962bcd
+#     (2026-12-01, findings 89111482 and 25e5d18d): the default of 40 read as
+#     41, and `>=` read as `>`. Every test above passes min_score explicitly
+#     and none scores a commit at exactly the threshold.
+
+def test_with_no_min_score_configured_the_threshold_is_40(monkeypatch, led):
+    cfg = type("C", (), {"triage": {}, "ignore_paths": []})()
+    _result, queued = _triage(monkeypatch, led, A, B, 40, ["src/auth.py"], cfg=cfg)
+    assert queued is True
+    assert (_item(led).base, _item(led).head, _item(led).score) == (A, B, 40)
+
+
+def test_with_no_min_score_configured_39_is_under_the_threshold(monkeypatch, led):
+    cfg = type("C", (), {"triage": {}, "ignore_paths": []})()
+    _result, queued = _triage(monkeypatch, led, A, B, 39, ["docs/a.md"], cfg=cfg)
+    assert queued is False and _item(led) is None
+
+
+def test_a_score_exactly_at_the_threshold_queues_with_carry_off(monkeypatch, led):
+    _result, queued = _triage(monkeypatch, led, A, B, 40, ["docs/a.md"],
+                              cfg=_cfg(carry=False))
+    assert queued is True and _item(led).score == 40
+    assert _newest_row(led, B)["queued"] is True
+
+
+def test_a_score_exactly_at_the_threshold_queues_with_nothing_carried_behind_it(
+        monkeypatch, led):
+    _result, queued = _triage(monkeypatch, led, A, B, 40, ["docs/a.md"])
+    assert queued is True and _item(led).score == 40
+
+
 def test_carry_settings_defaults_and_overrides():
     assert triage.carry_settings(_cfg()) == (True, 24, 7)
     assert triage.carry_settings(
