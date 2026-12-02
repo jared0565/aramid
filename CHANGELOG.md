@@ -12,6 +12,13 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.21.4] — 2026-12-02
+
+No dependency changed, and nothing `aramid init` writes changed. On Windows,
+re-run `aramid schedule install` once after upgrading (second entry below);
+nothing else needs re-running. Anything measured against an older version is
+a lead, not a fact. What changes for an existing repo:
+
 - Fixed: **on macOS a process started as a timeout or the drain's deadline killed its tree could outlive the kill.**
   Off Windows the tree kill was one signal to the process group. Measured
   on a macOS runner, with a child starting a new process every 2 ms: one
@@ -7675,7 +7682,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.3...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.4...HEAD
+[0.21.4]: https://github.com/jared0565/aramid/releases/tag/v0.21.4
 [0.21.3]: https://github.com/jared0565/aramid/releases/tag/v0.21.3
 [0.21.2]: https://github.com/jared0565/aramid/releases/tag/v0.21.2
 [0.21.1]: https://github.com/jared0565/aramid/releases/tag/v0.21.1
