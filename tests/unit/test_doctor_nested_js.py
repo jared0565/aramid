@@ -49,8 +49,8 @@ def managers(monkeypatch):
 def test_a_gated_directory_with_eslint_installed(tmp_path, managers):
     binp = _with_bin(_js(tmp_path, "web", _DECLARES))
     assert _rows(tmp_path) == [
-        "  OK       js web/       (npm audit runs here at pre-push: /fake/npm)",
-        f"  OK       eslint web/   ({binp})",
+        "  OK       js web/      (npm audit runs here at pre-push: /fake/npm)",
+        f"  OK       eslint web/  ({binp})",
     ]
 
 
@@ -82,7 +82,7 @@ def test_eslint_not_declared_is_a_warning_that_says_it_is_not_linted(tmp_path, m
 def test_no_eslint_row_for_a_directory_with_nothing_eslint_lints(tmp_path, managers):
     _js(tmp_path, "web", _DECLARES, source=None)
     assert _rows(tmp_path) == [
-        "  OK       js web/       (npm audit runs here at pre-push: /fake/npm)"]
+        "  OK       js web/      (npm audit runs here at pre-push: /fake/npm)"]
 
 
 def test_a_file_in_a_deeper_gated_directory_is_not_this_directory_s(tmp_path, managers):
@@ -112,4 +112,4 @@ def test_one_directory_s_failing_probe_leaves_the_others_rows(tmp_path, managers
 
     monkeypatch.setattr(detectors, "detect_package_manager", flaky)
     assert _rows(tmp_path) == [
-        "  OK       js web/       (npm audit runs here at pre-push: /fake/npm)"]
+        "  OK       js web/      (npm audit runs here at pre-push: /fake/npm)"]

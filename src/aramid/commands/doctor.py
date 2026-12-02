@@ -750,15 +750,17 @@ def probe_stack_tools(root: Path) -> list[ToolStatus]:
             detail="configured, but it does NOT run in any gate: tsconfig.json is at "
                    "the repo root, and the typecheck runner runs tsc alone"))
     if tool == typecheck.NAME_MYPY:
-        # `run_subprocess` resolves the runner's bare `mypy` the same way.
+        # `run_subprocess` resolves the runner's bare `mypy` the same way:
+        # PATH, then aramid's managed locations, so the row names both.
         resolved = toolpath.resolve(typecheck.NAME_MYPY)
         statuses.append(
             ToolStatus(typecheck.NAME_MYPY, True, detail=str(resolved))
             if resolved is not None else
             ToolStatus(
                 typecheck.NAME_MYPY, False,
-                detail="not found on PATH -- Python is NOT being type-checked on this "
-                       "repo although a mypy config is present; install mypy where "
+                detail="not found on PATH or in aramid's managed locations -- Python is "
+                       "NOT being type-checked on this repo although a mypy config is "
+                       "present; install mypy where "
                        "aramid's hooks can find it. "
                        + _cost_when_handed("Python files in mypy's scope")))
     return statuses
@@ -953,8 +955,12 @@ def _report_line(status: ToolStatus) -> str:
     if status.warn:
         return f"  WARN     {status.name:<12} {status.detail}".rstrip()
     if status.present:
-        detail = f" ({status.detail})" if status.detail else ""
-        return f"  OK       {status.name:<12} {status.version}{detail}".rstrip()
+        # One space between the version and "(detail)", and none added when
+        # there is no version: an eslint row read "eslint        (path)",
+        # one space wider than every other column (review 2026-11-26).
+        body = " ".join(p for p in (status.version, f"({status.detail})" if status.detail else "")
+                        if p)
+        return f"  OK       {status.name:<12} {body}".rstrip()
     return f"  MISSING  {status.name:<12} {status.detail}".rstrip()
 
 

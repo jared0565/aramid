@@ -70,8 +70,8 @@ def test_a_js_repo_with_its_tools_installed_reads_ok_with_their_paths(tmp_path):
     root = _js_repo(tmp_path)
     eslint, tsc = _bin(root, "eslint"), _bin(root, "tsc")
 
-    assert _rows(root) == [f"  OK       eslint        ({eslint})",
-                           f"  OK       tsc           ({tsc})"]
+    assert _rows(root) == [f"  OK       eslint       ({eslint})",
+                           f"  OK       tsc          ({tsc})"]
 
 
 def test_missing_js_tools_name_the_root_path_and_the_gate_consequence(tmp_path):
@@ -114,12 +114,12 @@ def test_a_python_repo_gets_a_mypy_row_only_with_a_mypy_config(tmp_path, monkeyp
     assert _rows(tmp_path) == []
 
     (tmp_path / "mypy.ini").write_text("[mypy]\n", encoding="utf-8")
-    assert _rows(tmp_path) == [f"  OK       mypy          ({found})"]
+    assert _rows(tmp_path) == [f"  OK       mypy         ({found})"]
 
     monkeypatch.setattr(toolpath, "resolve", lambda name: None)
     assert _rows(tmp_path) == [
-        "  MISSING  mypy         not found on PATH -- Python is NOT being type-checked on "
-        "this repo although a mypy config is present; install mypy where aramid's hooks "
+        "  MISSING  mypy         not found on PATH or in aramid's managed locations -- Python "
+        "is NOT being type-checked on this repo although a mypy config is present; install mypy where aramid's hooks "
         f"can find it. {TAIL_PY}"]
 
 
@@ -176,7 +176,7 @@ def test_a_stack_probe_that_raises_leaves_the_typecheck_rows(tmp_path, monkeypat
         raise OSError("unreadable tree")
     monkeypatch.setattr(detectors, "detect_stacks", boom)
 
-    assert _rows(root) == [f"  OK       tsc           ({tsc})"]
+    assert _rows(root) == [f"  OK       tsc          ({tsc})"]
 
 
 def test_a_typecheck_probe_that_raises_leaves_the_eslint_row(tmp_path, monkeypatch):
@@ -187,7 +187,7 @@ def test_a_typecheck_probe_that_raises_leaves_the_eslint_row(tmp_path, monkeypat
         raise OSError("unreadable config")
     monkeypatch.setattr(typecheck, "dispatched", boom)
 
-    assert _rows(root) == [f"  OK       eslint        ({eslint})"]
+    assert _rows(root) == [f"  OK       eslint       ({eslint})"]
 
 
 def test_the_rust_rows_say_what_a_missing_tool_costs_at_a_strict_gate(tmp_path, monkeypatch):

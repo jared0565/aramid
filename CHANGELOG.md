@@ -12,6 +12,13 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Fixed: **two `aramid doctor` rows were worded or spaced wrongly.**
+  The mypy row said `not found on PATH` when mypy was missing, but the
+  lookup also searches aramid's managed locations; it now names both. An
+  `OK` row with no version, such as eslint's or tsc's, printed two spaces
+  before its `(path)`, one column wider than every other row; it now
+  prints one. Nothing else in `doctor`'s output changed.
+
 ## [0.21.4] — 2026-12-02
 
 No dependency changed, and nothing `aramid init` writes changed. On Windows,

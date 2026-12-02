@@ -814,7 +814,7 @@ def test_doctor_exits_3_for_an_unparseable_config_after_reporting_everything_els
 
     assert _run(r) == 3
     out, err = capsys.readouterr()
-    assert ("  OK       tests         (not probed -- aramid.toml is unparseable (see the "
+    assert ("  OK       tests        (not probed -- aramid.toml is unparseable (see the "
             "error reported below))\n") in out
     assert ("config:\n  WARN     config       not checked -- a config file is unparseable "
             "(see the error reported below)\n") in out
