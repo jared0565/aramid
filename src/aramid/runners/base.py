@@ -424,6 +424,12 @@ def _kill_tree(proc: subprocess.Popen):
 # still writing its heartbeat after the drain had exited. What the first
 # signal killed can start nothing more, so a later one meets only what the
 # first missed. Bounded and short: this also runs for every tool timeout.
+#
+# Measured 2026-12-02 on GitHub's macOS and Ubuntu runners (run 46795313956):
+# a child starting a `sleep` every 2 ms, its group killed after half a
+# second, survivors read with `pgrep -g`. macOS, one killpg: a survivor in
+# 26 of 800 trials, one each time. macOS with the repeat: 0 of 800. Ubuntu:
+# 0 of 800 either way. Control, killing the child alone: 20 of 20 on both.
 _REKILL_GAPS_S = (0.02, 0.05)
 
 

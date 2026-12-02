@@ -12,6 +12,16 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Fixed: **on macOS a process started as a timeout or the drain's deadline killed its tree could outlive the kill.**
+  Off Windows the tree kill was one signal to the process group. Measured
+  on a macOS runner, with a child starting a new process every 2 ms: one
+  signal left a survivor in 26 of 800 trials; Linux in none of 800. The
+  group is now signalled twice more, 20 ms and 50 ms later: 0 of 800 on
+  both. It was found by the drain-deadline test failing once in CI, where
+  it then failed 1 time in 160 on demand. Each tool timeout off Windows
+  now takes up to 70 ms longer. Windows is not affected (it has held the
+  drain in a kill-on-close job since 0.20.21).
+
 - Fixed: **on Windows the scheduled drain ran every consumer at below-normal priority; re-run `aramid schedule install`.**
   Task Scheduler registers a task at priority 7 unless its XML says
   otherwise, and `schedule install` never said. Everything the drain
