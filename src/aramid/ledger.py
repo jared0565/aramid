@@ -862,19 +862,53 @@ class Ledger:
             self.append(Event(EventType.RUN_FINISHED, run_id, at, payload=finished))
         return new_ids
 
-    def finish_run(self, run_id: str, *, blocking: int | None = None) -> bool:
+    def finish_run(self, run_id: str, *, blocking: int | None = None,
+                   held: set[str] | frozenset[str] = frozenset()) -> bool:
         """Write a deferred run's RUN_FINISHED, with `blocking` replaced by
         the caller's count when given -- the findings that actually blocked,
         which record_run cannot know (FN-24). False, and nothing written,
-        for a run that is not pending: never recorded, or already finished."""
+        for a run that is not pending: never recorded, or already finished.
+
+        `held`: the ids the pre-push ratchet escalated in a push it REFUSED
+        (channel round 360; see `ratchet_held_ids`). Written only when there
+        are some, so an absent key means "held nothing" -- every row an older
+        aramid wrote reads that way, which is what it did."""
         pending = self._unfinished.pop(run_id, None)
         if pending is None:
             return False
         at, finished = pending
         if blocking is not None:
             finished = {**finished, "blocking": blocking}
+        if held:
+            finished = {**finished, "held": sorted(held)}
         self.append(Event(EventType.RUN_FINISHED, run_id, at, payload=finished))
         return True
+
+    def ratchet_held_ids(self) -> set[str]:
+        """The ids a refused pre-push held, that the ratchet still treats as
+        new (channel round 360).
+
+        `new_ids` alone made the ratchet one-shot: the refused push's own
+        `record_run` recorded the finding, so an identical retry met it as
+        known and let it through. A hold lasts until the finding is fixed and
+        detected afresh (a later FINDING_DETECTED starts it over as a finding
+        the ratchet judges by `new_ids` again) or a baseline accepts it
+        (`rebaseline`). Accepting it with an override or a committed
+        suppression needs nothing here: either makes the finding INFO, and the
+        ratchet escalates WARN only.
+
+        Ordered by event sequence, never by `at`: every event of a run carries
+        the run's one `at`, and a linked worktree's first push writes its
+        baseline BEFORE its RUN_FINISHED in the same run."""
+        held: set[str] = set()
+        for e in self.events():
+            if e.type == EventType.FINDING_DETECTED and e.finding_id:
+                held.discard(e.finding_id)
+            elif e.type == EventType.BASELINE_SNAPSHOT:
+                held -= set(e.payload.get("ids", []))
+            elif e.type == EventType.RUN_FINISHED:
+                held |= set(e.payload.get("held", []))
+        return held
 
     def finish_pending(self) -> int:
         """Write every deferred run still pending, counted as record_run
@@ -925,6 +959,11 @@ class Ledger:
         #     after the newest queued one are kept (below). Rows BEFORE it
         #     are dropped, which also resets triage's novelty signal
         #     (`queue.triaged_paths`) -- that was already so.
+        # (4) ratchet holds ride RUN_FINISHED payloads (`held`, channel round
+        #     360), and only the NEWEST RUN_FINISHED is kept (below): wiring
+        #     this as it stands releases every hold, and the next identical
+        #     retry of a refused push passes. Keep every RUN_FINISHED that
+        #     carries a `held` id `ratchet_held_ids` still returns.
         rows = self._c.execute(
             "SELECT seq,type,finding_id,payload FROM events ORDER BY seq").fetchall()
 

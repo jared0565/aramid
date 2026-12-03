@@ -338,9 +338,21 @@ def cmd_check(root, gate: Gate, mode: str, strict: bool = False, as_json: bool =
         # each finding's stored verdict stays as classified, because an
         # overridden row stored as "block" is re-opened at every gate start.
         waved_ids = set(result.grandfathered)
+        # The ratchet's escalations that refused this push are HELD: the next
+        # push treats them as new again, so an identical retry is refused too
+        # (channel round 360). Not the ones the fresh-ledger rule waved: a
+        # fresh clone's legacy warnings must not refuse its SECOND push.
+        # No exit-code guard is needed, or testable: an escalation is a BLOCK,
+        # so run_gate answers 1 (pipeline.py, "8. exit code"), and the only
+        # rule here that lowers it -- the fresh ledger's -- waves every
+        # escalation it lowers it for. What is left after `- waved_ids` is
+        # exactly what refused the push.
+        # Residual, accepted: a gate that dies after the ratchet is finished
+        # by `finish_pending`, which holds nothing, so that one retry passes.
+        held_ids = set(getattr(result, "ratchet_escalated", ()) or ()) - waved_ids
         ledger.finish_run(result.run_id, blocking=0 if grandfathered else sum(
             1 for f in pipeline.gating_blocks(result.findings)
-            if not f.historical and f.id not in waved_ids))
+            if not f.historical and f.id not in waved_ids), held=held_ids)
 
         # The notice COUNT rides the report (fleet-readiness spec section 8);
         # read here, not in the reporter, which touches no filesystem.

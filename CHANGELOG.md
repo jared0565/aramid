@@ -12,6 +12,27 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+`ARAMID.md`, which `aramid init` writes, changed (one paragraph on the
+ratchet), so re-run `aramid init` to pick it up. No dependency changed. What
+changes for an existing repo:
+
+- Fixed: **retrying a push the no-new-warnings ratchet refused no longer
+  gets the warning through.** The refused push's own run recorded the new
+  finding, so the next push met it as seen before and let it pass: the same
+  push was refused once and passed on an identical retry (reported by a
+  consumer, channel round 360: a semgrep warning during the WARN-only bake).
+  A refused push now records which warnings refused it (`held` on its
+  `run_finished` ledger row), and every later push treats them as new: the
+  retry is refused for the same finding, listed under `STILL BLOCKING` with
+  a line saying it is held and how to clear it. A hold ends when the finding
+  is fixed, accepted with `aramid override` or a `.aramid-suppressions.toml`
+  entry, or rebaselined; a fixed finding that returns starts over. The
+  warnings a fresh ledger's first push lets through are never held, so a
+  fresh clone's second push is unaffected. Nothing is held retroactively:
+  only pushes refused after the upgrade record holds, and an older aramid
+  reading the ledger ignores the new key. Pushes that used to pass by
+  retrying will now stop until the warning is fixed or accepted.
+
 ## [0.21.5] — 2026-12-03
 
 No dependency changed, and nothing `aramid init` writes changed, so there is

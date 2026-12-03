@@ -1396,8 +1396,15 @@ def run_gate(root: Path, gate: Gate, mode: str, cfg: config_mod.Config, ledger: 
         #                       pre-commit is already seen and stays a WARN; one
         #                       first seen here came from a commit that skipped
         #                       the hook, and is held to the push's standard.
+        #
+        # NEW means new to this ledger OR held by a push the ratchet refused
+        # (channel round 360). The refused push's own record_run is what made
+        # the finding known, so `new_ids` alone let an identical retry through.
+        # check.py writes the hold; `Ledger.ratchet_held_ids` says when it ends.
+        held = ledger.ratchet_held_ids()
+
         def _escalates(f) -> bool:
-            return (f.id in new_ids and f.verdict is Verdict.WARN
+            return ((f.id in new_ids or f.id in held) and f.verdict is Verdict.WARN
                     and f.rule != deps.DEPS_SHAPE_DRIFT_RULE
                     and f.tool not in ("tdd", "red-proof",
                                        deps.NAME_CARGO_AUDIT_WARNINGS)

@@ -51,7 +51,10 @@ dependency audit -- so the tier describes what a *pre-existing* finding does.
 Anything you are about to write blocks the push on its first appearance,
 whatever its tier, and the intended response is to fix it, override it
 (`aramid override <id> --reason "..."`, ledger-logged) or configure the rule
-away in the tool's own config.
+away in the tool's own config. **Retrying does not get past it.** A push the
+ratchet refused holds the warning: every later push treats it as new again
+until it is fixed, overridden, suppressed in `.aramid-suppressions.toml` or
+rebaselined.
 
 Two consequences worth stating outright, because both surprise people:
 

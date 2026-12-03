@@ -148,6 +148,22 @@ def render_console(result: GateResult, ledger: Ledger) -> str:
                      "and still failing this gate:")
         for f in still_blocking:
             lines.append(_render_finding(f, result.log_paths, state))
+        # A HELD escalation (channel round 360): a WARN the ratchet refused an
+        # earlier push for, held so an identical retry is refused too. Not new
+        # any more, so it lands here -- where a bare [BLOCK] on a WARN-tier
+        # finding would say neither why it blocks nor that retrying is futile.
+        escalated = set(getattr(result, "ratchet_escalated", ()) or ())
+        held = [f.id for f in still_blocking if f.id in escalated]
+        if held:
+            one = len(held) == 1
+            lines.append(
+                f"  {len(held)} of these {'is' if one else 'are'} WARN tier and still "
+                f"{'blocks' if one else 'block'} because an earlier push was refused for "
+                f"{'it' if one else 'them'} (the pre-push ratchet holds a new warning until "
+                f"it is fixed or accepted, so a retry is refused too): {', '.join(held)}. "
+                f"Fix {'it' if one else 'them'}, or accept {'it' if one else 'one'} with "
+                "`aramid override <id> --reason \"...\"` (machine-local) or an entry in "
+                ".aramid-suppressions.toml (committed).")
     if quiet_baseline:
         lines.append(f"(+{len(quiet_baseline)} baseline findings)")
     if not result.findings:
@@ -256,8 +272,9 @@ def render_json(result: GateResult) -> str:
     # WHY a finding is BLOCK, not only that it is. The no-new-warnings ratchet
     # escalates a brand-new WARN to BLOCK, so `verdict` alone covers two
     # conditions with opposite remedies: an intrinsic BLOCK is a security
-    # finding to fix, a ratchet escalation is a new warning that stops
-    # escalating once the finding is no longer new. A consumer scripting this
+    # finding to fix, a ratchet escalation is a new warning, held by every
+    # later push once one is refused for it (channel round 360) until it is
+    # fixed, accepted or rebaselined. A consumer scripting this
     # output read the second as the first and nearly reported that a deliberate
     # WARN-tier rule decision had failed.
     #
