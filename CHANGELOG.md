@@ -12,8 +12,11 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.21.6] — 2026-12-03
+
 `ARAMID.md`, which `aramid init` writes, changed (one paragraph on the
-ratchet), so re-run `aramid init` to pick it up. No dependency changed. What
+ratchet), so re-run `aramid init` to pick it up. No dependency changed.
+Anything measured against an older version is a lead, not a fact. What
 changes for an existing repo:
 
 - Fixed: **retrying a push the no-new-warnings ratchet refused no longer
@@ -7730,7 +7733,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.5...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.6...HEAD
+[0.21.6]: https://github.com/jared0565/aramid/releases/tag/v0.21.6
 [0.21.5]: https://github.com/jared0565/aramid/releases/tag/v0.21.5
 [0.21.4]: https://github.com/jared0565/aramid/releases/tag/v0.21.4
 [0.21.3]: https://github.com/jared0565/aramid/releases/tag/v0.21.3
