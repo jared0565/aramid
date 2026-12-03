@@ -12,6 +12,20 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Fixed: **a slow dependency audit no longer refuses a push the gate had time for.**
+  Each dependency audit (pip-audit, `npm`/`pnpm`/`yarn` audit, `cargo
+  audit`) was cut off at 180 s whatever the gate's budget, and under the
+  pre-push hook's `--strict` a timed-out audit refuses the push. pip-audit
+  asks PyPI about each dependency in turn, so on a slow network it ran out:
+  on this repo it timed out in two of four pushes on 2026-12-03 while the
+  gate had more than an hour left, and run alone it took 75 to 166 s
+  (57 s with no dependency resolution at all, about 0.7 s for each of 84
+  dependencies). Inside a gate an audit now gets whatever is left of the
+  gate's budget (`[timeouts].pre_push`, 300 s by default), and none is
+  started once that has run out. The audits run beside the test suite, so
+  a push takes no longer; an audit that hangs is now stopped at the gate's
+  budget rather than at 180 s.
+
 ## [0.21.6] — 2026-12-03
 
 `ARAMID.md`, which `aramid init` writes, changed (one paragraph on the

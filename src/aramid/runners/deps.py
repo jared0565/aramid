@@ -81,6 +81,12 @@ NAME_CARGO_AUDIT = "cargo-audit"
 # unmaintained today and CVE'd tomorrow produces two distinct findings rather
 # than one mutating in place.
 NAME_CARGO_AUDIT_WARNINGS = "cargo-audit-warnings"
+# Only for an audit run outside a gate (a context with no `gate_deadline`).
+# Inside one, every audit gets what is left of the gate's budget
+# (`_time_left`, operator decision 2026-12-03): this fixed 180 s refused
+# pushes under `--strict` while the gate had an hour left, because pip-audit
+# queries PyPI once per dependency, one after another, and on a slow network
+# that alone took 57 s for 84 dependencies (measured on this repo).
 TIMEOUT_S = 180.0
 CACHE_TTL_S = 24 * 3600
 
@@ -213,7 +219,8 @@ def run_python(ctx) -> RunnerResult:
         argv.append(str(ctx.root))  # project-path mode: the [project] table
     argv += ["-f", "json"]
 
-    result = _retried(lambda: _audit_once(argv, ctx.root))
+    result = _retried(lambda: _within_deadline(
+        ctx, NAME_PIP_AUDIT, lambda timeout_s: _audit_once(argv, ctx.root, timeout_s)))
     if result.state is ToolState.CRASHED:
         return _no_report(result, _pip_audit_said(result.stderr))
     if result.state is ToolState.OK:
@@ -235,16 +242,36 @@ def _retried(once) -> RunnerResult:
     return result
 
 
+def _time_left(ctx) -> float:
+    """How long the next audit launch may run: what is left of the gate's
+    budget, or `TIMEOUT_S` for a context built outside a gate. The runners
+    of a gate run side by side under that one budget, and the audits of a
+    mixed repo run one after another in this runner, so each launch asks
+    afresh. Zero or less means no time is left."""
+    deadline = getattr(ctx, "gate_deadline", None)
+    return TIMEOUT_S if deadline is None else deadline - time.monotonic()
+
+
+def _within_deadline(ctx, tool: str, launch) -> RunnerResult:
+    """`launch(timeout_s)` with the time left, or a TIMEOUT without
+    launching anything once none is: the gate has already given up on this
+    runner, and a process started then would only outlive it."""
+    timeout_s = _time_left(ctx)
+    if timeout_s <= 0:
+        return RunnerResult(tool, ToolState.TIMEOUT)
+    return launch(timeout_s)
+
+
 def _no_report(result: RunnerResult, said: str) -> RunnerResult:
     """A CRASHED audit's degraded reason, in the tool's own words."""
     return dataclasses.replace(
         result, reason=f"crashed (exit {result.returncode}): no report after a retry -- {said}")
 
 
-def _audit_once(argv: list[str], root: Path) -> RunnerResult:
+def _audit_once(argv: list[str], root: Path, timeout_s: float = TIMEOUT_S) -> RunnerResult:
     """One pip-audit run, judged: OK only with a report on stdout. Calls the
     module's own `run_subprocess` binding, so a test's patch reaches it."""
-    ran = run_subprocess(argv, root, TIMEOUT_S)
+    ran = run_subprocess(argv, root, timeout_s)
     judged = json_or_crashed(NAME_PIP_AUDIT, ran, _OK_RETURNCODES, empty="{}")
     if judged.state is ToolState.OK and not _is_pip_audit_report(judged.raw):
         # What pip-audit printed, not the "{}" json_or_crashed read empty
@@ -327,15 +354,14 @@ def run_js(ctx) -> RunnerResult:
     return _audit_dir(ctx, ctx.root, ctx.pkg_manager or detect_package_manager(ctx.root))
 
 
-def _audit_dir(ctx, directory: Path, pm: str | None, *, bounded: bool = False) -> RunnerResult:
+def _audit_dir(ctx, directory: Path, pm: str | None) -> RunnerResult:
     """One JS project's audit: `directory` holds the lockfile and is the
     working directory; the cache stays under the repository's `.aramid/`.
 
-    `bounded` (subdirectory projects only): the launch gets no more time
-    than the gate has left, and none at all past the deadline. Several
-    directories are audited one after another, so without it the third slow
-    one would run on while the gate had already abandoned the runner. The
-    root audit is not bounded: it is one launch, as it always was."""
+    The launch gets the time the gate has left and none past its deadline
+    (`_within_deadline`). Several subdirectory projects are audited one
+    after another, so a fixed timeout would let the third slow one run on
+    while the gate had already abandoned the runner."""
     if not pm or pm not in _JS_AUDIT_ARGV:
         return RunnerResult(_NO_MANAGER, ToolState.MISSING)
     lockfile = _lockfile_path(directory, pm)
@@ -353,14 +379,8 @@ def _audit_dir(ctx, directory: Path, pm: str | None, *, bounded: bool = False) -
             # hide behind the cache -- it surfaces as an advisory WARN either way.
             return RunnerResult(pm, ToolState.OK, raw=cached)
 
-    timeout_s = TIMEOUT_S
-    deadline = getattr(ctx, "gate_deadline", None)
-    if bounded and deadline is not None:
-        timeout_s = min(TIMEOUT_S, deadline - time.monotonic())
-        if timeout_s <= 0:
-            return RunnerResult(pm, ToolState.TIMEOUT)
-
-    result = _retried(lambda: _js_audit_once(pm, directory, timeout_s))
+    result = _retried(lambda: _within_deadline(
+        ctx, pm, lambda timeout_s: _js_audit_once(pm, directory, timeout_s)))
     if result.state is ToolState.CRASHED:
         return _no_report(result, _audit_said(result.raw, result.stderr))
     if result.state is ToolState.OK:
@@ -400,7 +420,7 @@ def run_js_nested(ctx) -> list[RunnerResult]:
         if pm == _NO_MANAGER:
             parts = tuple((d, RunnerResult(_NO_MANAGER, ToolState.MISSING)) for d in dirs)
         else:
-            parts = tuple((d, _audit_dir(ctx, ctx.root / d, pm, bounded=True)) for d in dirs)
+            parts = tuple((d, _audit_dir(ctx, ctx.root / d, pm)) for d in dirs)
         results.append(_combined_parts(pm, parts))
     return results
 
@@ -687,7 +707,8 @@ def run_cargo(ctx) -> RunnerResult:
         if cached is not None and not _cached_placeholder(cached):
             return RunnerResult(NAME_CARGO_AUDIT, ToolState.OK, raw=cached)
 
-    result = _retried(lambda: _cargo_audit_once(ctx.root))
+    result = _retried(lambda: _within_deadline(
+        ctx, NAME_CARGO_AUDIT, lambda timeout_s: _cargo_audit_once(ctx.root, timeout_s)))
     if result.state is ToolState.CRASHED:
         return _no_report(result, _audit_said(result.raw, result.stderr))
     if result.state is ToolState.OK:
@@ -695,10 +716,10 @@ def run_cargo(ctx) -> RunnerResult:
     return result
 
 
-def _cargo_audit_once(root: Path) -> RunnerResult:
+def _cargo_audit_once(root: Path, timeout_s: float = TIMEOUT_S) -> RunnerResult:
     """One cargo-audit run, judged (see `_unless_no_report`). Its own fatal
     error exits 2 (measured, 0.22.2), already CRASHED by json_or_crashed."""
-    ran = run_subprocess(["cargo", "audit", "--json"], root, TIMEOUT_S)
+    ran = run_subprocess(["cargo", "audit", "--json"], root, timeout_s)
     return _unless_no_report(NAME_CARGO_AUDIT, ran,
                              json_or_crashed(NAME_CARGO_AUDIT, ran, _OK_RETURNCODES, empty="{}"),
                              json_report=True)

@@ -189,10 +189,12 @@ def test_an_audit_gets_no_more_time_than_the_gate_has_left(npm_only_repo, calls,
     assert 0 < calls[0][2] <= 20
 
 
-def test_an_audit_with_time_to_spare_keeps_the_runner_timeout(npm_only_repo, calls, replies):
+def test_an_audit_with_time_to_spare_gets_all_of_it(npm_only_repo, calls, replies):
+    """Not capped at `deps.TIMEOUT_S` any more (operator decision
+    2026-12-03): the gate's budget is the only bound inside a gate."""
     replies["web"] = _ok(_NPM_CLEAN)
     deps.run(_ctx(npm_only_repo, gate_deadline=time.monotonic() + 10_000))
-    assert calls[0][2] == deps.TIMEOUT_S
+    assert deps.TIMEOUT_S < calls[0][2] <= 10_000
 
 
 def test_past_the_deadline_a_directory_is_a_timeout_and_nothing_is_launched(

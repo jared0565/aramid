@@ -160,6 +160,8 @@ Each runner also has to be *applicable* to actually run: ruff only if the repo h
 
 Runners execute concurrently, budgeted by `[timeouts]` (`pre_commit = 10` seconds, `pre_push = 300` seconds by default); a runner still running past its budget is abandoned and recorded as `TIMEOUT` rather than joined.
 
+The dependency audits (pip-audit, `npm`/`pnpm`/`yarn` audit, `cargo audit`) have no time limit of their own inside a gate: each gets whatever is left of the gate's budget, and none is started once the budget has run out. Until 0.21.7 each was cut off at 180 s, which refused a push under `--strict` whenever the audit ran slower than that, however much of the budget was left. pip-audit asks PyPI about each dependency in turn, so its time grows with the number of dependencies and with the network's latency: 84 dependencies took 57 s on a slow day. When a repo has more than one kind of dependency file, its audits run one after another and share that time.
+
 #### Pointing the test gate at a fast subset
 
 `tests` is BLOCK-tier, so a suite that overruns the budget degrades the block tier and **blocks the push**. Most mature repos have a suite too slow for a push gate — aramid's own takes ~15 minutes. Point it at a fast subset rather than living on `--no-verify`, which disables every other check too:
