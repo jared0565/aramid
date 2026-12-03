@@ -6,7 +6,7 @@ import re
 import sys
 from pathlib import Path
 
-from aramid import pack
+from aramid import finding_ids, pack
 from aramid.ledger import Ledger
 
 _VULN_ID = re.compile(r"^(CVE-|GHSA-|PYSEC-|OSV-)")
@@ -39,12 +39,15 @@ def cmd_pack_add(root, finding_id: str) -> int:
     root = Path(root)
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
-        rec = ledger.open_findings().get(finding_id)
+        state = ledger.open_findings()
     finally:
         ledger.close()
-    if rec is None:
-        print(f"aramid pack: no such finding {finding_id!r}", file=sys.stderr)
+    full, why = finding_ids.expand(state, finding_id)
+    if full is None:
+        print(f"aramid pack: {why}", file=sys.stderr)
         return 3
+    finding_id = full
+    rec = state[finding_id]
     compiler = _compiler_for(rec)
     rule = compiler(finding_id, rec) if compiler else None
     if rule is None:

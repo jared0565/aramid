@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from aramid import config as config_mod
-from aramid import review, tier
+from aramid import finding_ids, review, tier
 from aramid.ledger import Ledger
 from aramid.models import Event, EventType, Verdict
 
@@ -295,10 +295,14 @@ def cmd_override(root, finding_id: str, reason: str) -> int:
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
         state = ledger.open_findings()
-        rec = state.get(finding_id)
-        if rec is None:
-            print(f"aramid: override: unknown finding id {finding_id}", file=sys.stderr)
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: override: {why}", file=sys.stderr)
             return 3
+        # The full id from here on: the event, the messages and the
+        # suppressions snippet (which binds by exact id) all carry it.
+        finding_id = full
+        rec = state[finding_id]
 
         # T-8 section 7.1: override gates on verdict/LLM-confirmed-critical
         # only, never on status -- so open -> unreachable -> override was

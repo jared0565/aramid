@@ -153,7 +153,7 @@ def test_mark_rotated_unknown_id(tmp_path, capsys, clock):
     _seed(tmp_path, _f("h1", historical=True))
 
     assert cmd_ledger_mark_rotated(tmp_path, "nope", "r") == 3
-    assert capsys.readouterr() == ("", "aramid: ledger mark-rotated: unknown finding id nope\n")
+    assert capsys.readouterr() == ("", "aramid: ledger mark-rotated: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
 
 
 @pytest.mark.parametrize("status", [None, "fixed", "rotated", "unreachable"])
@@ -214,7 +214,7 @@ def test_mark_not_a_secret_unknown_id(tmp_path, capsys, clock):
     _seed(tmp_path, _f("h1", historical=True))
 
     assert cmd_ledger_mark_not_a_secret(tmp_path, "nope", "r") == 3
-    assert capsys.readouterr() == ("", "aramid: ledger mark-not-a-secret: unknown finding id nope\n")
+    assert capsys.readouterr() == ("", "aramid: ledger mark-not-a-secret: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
 
 
 @pytest.mark.parametrize("status, tail", [
@@ -280,7 +280,7 @@ def test_mark_unreachable_unknown_id(tmp_path, capsys, clock):
     _seed(tmp_path, _f("f1"))
 
     assert cmd_ledger_mark_unreachable(tmp_path, "nope", "r") == 3
-    assert capsys.readouterr() == ("", "aramid: ledger mark-unreachable: unknown finding id nope\n")
+    assert capsys.readouterr() == ("", "aramid: ledger mark-unreachable: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
 
 
 def test_mark_unreachable_refuses_a_producer_finding(tmp_path, capsys, clock):
@@ -390,7 +390,7 @@ def test_resolve_unknown_id(tmp_path, capsys, clock):
     _seed(tmp_path, _f("f1"))
 
     assert cmd_ledger_resolve(tmp_path, "nope", True, "r") == 3
-    assert capsys.readouterr() == ("", "aramid: ledger resolve: unknown finding id nope\n")
+    assert capsys.readouterr() == ("", "aramid: ledger resolve: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
 
 
 def test_resolve_refuses_a_producer_finding(tmp_path, capsys, clock):

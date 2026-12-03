@@ -151,7 +151,7 @@ def test_reopen_refuses_an_unknown_id(tmp_path, capsys):
 
     rc = cmd_ledger_reopen(tmp_path, "nope", "r")
 
-    _refused(capsys, tmp_path, rc, "unknown finding id nope", "fixed")
+    _refused(capsys, tmp_path, rc, "unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters", "fixed")
 
 
 def test_ledger_show_says_who_reopened_it_and_why(tmp_path, capsys, monkeypatch):

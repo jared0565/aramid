@@ -131,7 +131,7 @@ def test_unknown_id(tmp_path, capsys, clock):
     _seed(tmp_path, _f("f1"))
 
     assert cmd_override(tmp_path, "nope", "why") == 3
-    assert capsys.readouterr() == ("", "aramid: override: unknown finding id nope\n")
+    assert capsys.readouterr() == ("", "aramid: override: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
 
 
 def test_an_unreachable_finding_is_refused(tmp_path, capsys, clock):

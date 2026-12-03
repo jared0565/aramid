@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from aramid import config as config_mod
-from aramid import gitutil, review, tier, toolset
+from aramid import finding_ids, gitutil, review, tier, toolset
 from aramid.ledger import Ledger
 from aramid.models import Event, EventType, Severity, Status
 
@@ -141,10 +141,12 @@ def cmd_ledger_show(root, finding_id: str) -> int:
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
         state = ledger.open_findings()
-        rec = state.get(finding_id)
-        if rec is None:
-            print(f"aramid: ledger show: unknown finding id {finding_id}", file=sys.stderr)
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: ledger show: {why}", file=sys.stderr)
             return 3
+        finding_id = full
+        rec = state[finding_id]
 
         print(f"id:       {finding_id}")
         for key in ("tool", "rule", "file", "line", "severity", "verdict", "message",
@@ -458,11 +460,12 @@ def cmd_ledger_mark_rotated(root, finding_id: str, reason: str) -> int:
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
         state = ledger.open_findings()
-        rec = state.get(finding_id)
-        if rec is None:
-            print(f"aramid: ledger mark-rotated: unknown finding id {finding_id}",
-                  file=sys.stderr)
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: ledger mark-rotated: {why}", file=sys.stderr)
             return 3
+        finding_id = full
+        rec = state[finding_id]
         status = rec.get("status")
         if status not in ("historical", "not_a_secret"):
             print(f"aramid: ledger mark-rotated: {finding_id} is not a historical or "
@@ -495,11 +498,12 @@ def cmd_ledger_mark_not_a_secret(root, finding_id: str, reason: str) -> int:
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
         state = ledger.open_findings()
-        rec = state.get(finding_id)
-        if rec is None:
-            print(f"aramid: ledger mark-not-a-secret: unknown finding id {finding_id}",
-                  file=sys.stderr)
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: ledger mark-not-a-secret: {why}", file=sys.stderr)
             return 3
+        finding_id = full
+        rec = state[finding_id]
         status = rec.get("status")
         if status != "historical":
             if status == "open":
@@ -550,11 +554,12 @@ def cmd_ledger_mark_unreachable(root, finding_id: str, reason: str) -> int:
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
         state = ledger.open_findings()
-        rec = state.get(finding_id)
-        if rec is None:
-            print(f"aramid: ledger mark-unreachable: unknown finding id {finding_id}",
-                  file=sys.stderr)
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: ledger mark-unreachable: {why}", file=sys.stderr)
             return 3
+        finding_id = full
+        rec = state[finding_id]
 
         tool = rec.get("tool")
         if tool not in toolset.RUNNER_TOOL_NAMES:
@@ -647,10 +652,12 @@ def cmd_ledger_resolve(root, finding_id: str, out_of_scope: bool, reason: str) -
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
         state = ledger.open_findings()
-        rec = state.get(finding_id)
-        if rec is None:
-            print(f"aramid: ledger resolve: unknown finding id {finding_id}", file=sys.stderr)
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: ledger resolve: {why}", file=sys.stderr)
             return 3
+        finding_id = full
+        rec = state[finding_id]
 
         tool = str(rec.get("tool"))
         path = str(rec.get("file") or "")
@@ -796,10 +803,13 @@ def cmd_ledger_resolve_fixed(root, finding_id: str, commit: str, test, reason: s
 
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:
-        rec = ledger.open_findings().get(finding_id)
-        if rec is None:
-            print(f"aramid: ledger resolve: unknown finding id {finding_id}", file=sys.stderr)
+        state = ledger.open_findings()
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: ledger resolve: {why}", file=sys.stderr)
             return 3
+        finding_id = full
+        rec = state[finding_id]
         tool = str(rec.get("tool"))
         if tool != _LLM_TOOL:
             print(f"aramid: ledger resolve: {finding_id} is a {tool!r} finding -- --fixed "
@@ -973,10 +983,13 @@ def cmd_ledger_reopen(root, finding_id: str, reason: str, *, via: str = "cli") -
         return 3
     ledger = Ledger(Path(root) / ".aramid" / "ledger.db")
     try:
-        rec = ledger.open_findings().get(finding_id)
-        if rec is None:
-            print(f"aramid: ledger reopen: unknown finding id {finding_id}", file=sys.stderr)
+        state = ledger.open_findings()
+        full, why = finding_ids.expand(state, finding_id)
+        if full is None:
+            print(f"aramid: ledger reopen: {why}", file=sys.stderr)
             return 3
+        finding_id = full
+        rec = state[finding_id]
         status = rec.get("status")
         kind, close = (_close_to_prove(ledger, finding_id) if status == "fixed"
                        else (None, None))

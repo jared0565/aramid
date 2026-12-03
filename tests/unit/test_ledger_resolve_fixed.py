@@ -362,7 +362,7 @@ def test_fixed_unknown_id(tmp_path, capsys):
     _seed(tmp_path, _finding())
 
     assert cmd_ledger_resolve_fixed(tmp_path, "nope", "HEAD", "pytest", "r") == 3
-    assert capsys.readouterr() == ("", "aramid: ledger resolve: unknown finding id nope\n")
+    assert capsys.readouterr() == ("", "aramid: ledger resolve: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
     assert _closes(tmp_path) == []
 
 

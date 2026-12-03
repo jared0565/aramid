@@ -120,7 +120,7 @@ def test_pack_add_compiles_a_rotated_secret_and_drafts_anything_else(root, capsy
 
 def test_pack_add_refuses_an_unknown_finding(root, capsys):
     assert cmd_pack_add(root, "nope") == 3
-    assert capsys.readouterr() == ("", "aramid pack: no such finding 'nope'\n")
+    assert capsys.readouterr() == ("", "aramid pack: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
     assert not (root / pack.RULES_REL_PATH).exists()
 
 

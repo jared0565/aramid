@@ -154,7 +154,7 @@ def test_show_unknown_id(tmp_path, capsys):
     _seed(tmp_path, _f("f1"))
 
     assert cmd_ledger_show(tmp_path, "nope") == 3
-    assert capsys.readouterr() == ("", "aramid: ledger show: unknown finding id nope\n")
+    assert capsys.readouterr() == ("", "aramid: ledger show: unknown finding id nope -- give the full id from `aramid ledger filter`, or at least its first 8 characters\n")
 
 
 def test_show_refuses_an_unreadable_config(tmp_path, capsys):

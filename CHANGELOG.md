@@ -12,6 +12,20 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Fixed: **the commands that take a finding id now accept the shortened ids `aramid status` prints.**
+  `aramid status` and the session-start banner show a finding as its
+  first 12 characters, and `ledger show`, `ledger resolve` and the
+  others answered that id with `unknown finding id`, although the
+  finding was in the ledger (reported by a consumer, channel round 358).
+  A prefix of at least 8 characters that starts exactly one finding now
+  stands for it, in `ledger show`, `ledger resolve` (both forms),
+  `ledger reopen`, the three `ledger mark-*` commands, `override`,
+  `pack add` and the MCP tools over them. The command acts on, records
+  and prints the full id, including in the suppressions snippet
+  `override` prints for a BLOCK-tier finding. A shared prefix is refused
+  with the full ids listed, and the unknown-id refusal now says where
+  full ids are (`aramid ledger filter`). `pack add`'s refusal reads like
+  the others' (`unknown finding id`, not `no such finding`).
 - Fixed: **two `aramid doctor` rows were worded or spaced wrongly.**
   The mypy row said `not found on PATH` when mypy was missing, but the
   lookup also searches aramid's managed locations; it now names both. An
