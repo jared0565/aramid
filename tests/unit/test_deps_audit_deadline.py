@@ -63,7 +63,7 @@ def test_an_audit_gets_the_time_the_gate_has_left(tmp_path, launches, name):
                    gate_deadline=time.monotonic() + left, **extra))
     [(launched, timeout_s)] = launches
     assert launched == name
-    assert deps.TIMEOUT_S < timeout_s <= left
+    assert deps.TIMEOUT_S < timeout_s <= left + _ROUNDING
 
 
 @pytest.mark.parametrize("name", sorted(_AUDITS))
@@ -73,7 +73,7 @@ def test_an_audit_with_little_time_left_gets_only_that(tmp_path, launches, name)
     run(RunContext(root=tmp_path, force_refresh=True,
                    gate_deadline=time.monotonic() + 20, **extra))
     [(_, timeout_s)] = launches
-    assert 0 < timeout_s <= 20
+    assert 0 < timeout_s <= 20 + _ROUNDING
 
 
 @pytest.mark.parametrize("name", sorted(_AUDITS))
@@ -112,7 +112,7 @@ def test_a_retried_audit_is_launched_again_with_the_time_left_then(tmp_path, mon
     deps.run_python(RunContext(root=tmp_path, force_refresh=True,
                                gate_deadline=time.monotonic() + 500))
     first, second = timeouts
-    assert 499 < first <= 500
+    assert 499 < first <= 500 + _ROUNDING
     assert second <= first - _SPENT_S + _CLOCK_SLACK_S
 
 
@@ -134,7 +134,7 @@ def test_a_mixed_repo_runs_its_audits_in_turn_each_on_what_is_left(tmp_path, mon
                         gate_deadline=time.monotonic() + 1000))
     [(py, py_t), (js, js_t)] = seen
     assert (py, js) == ("pip-audit", "npm")
-    assert 999 < py_t <= 1000
+    assert 999 < py_t <= 1000 + _ROUNDING
     assert js_t <= py_t - _SPENT_S + _CLOCK_SLACK_S
 
 
@@ -142,3 +142,9 @@ def test_a_mixed_repo_runs_its_audits_in_turn_each_on_what_is_left(tmp_path, mon
 # of it (Windows' monotonic ticks in ~16 ms steps).
 _SPENT_S = 0.2
 _CLOCK_SLACK_S = 0.05
+
+# `(now + left) - now` can come out one rounding step above `left`: on
+# Windows `time.monotonic()` advances in ~16 ms ticks, so the test's reading
+# and the runner's are often equal, and the float sum does not round-trip
+# (CI, windows py3.12, 2026-12-04: `assert 1180.0000000000002 <= 1180.0`).
+_ROUNDING = 1e-6

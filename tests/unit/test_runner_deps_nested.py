@@ -186,7 +186,9 @@ def test_each_directory_has_its_own_cache_entry_and_force_refresh_bypasses_it(
 def test_an_audit_gets_no_more_time_than_the_gate_has_left(npm_only_repo, calls, replies):
     replies["web"] = _ok(_NPM_CLEAN)
     deps.run(_ctx(npm_only_repo, gate_deadline=time.monotonic() + 20))
-    assert 0 < calls[0][2] <= 20
+    # + 1e-6: `(now + 20) - now` can round one step above 20 when the
+    # runner reads the same monotonic tick as the test (Windows).
+    assert 0 < calls[0][2] <= 20 + 1e-6
 
 
 def test_an_audit_with_time_to_spare_gets_all_of_it(npm_only_repo, calls, replies):
@@ -194,7 +196,7 @@ def test_an_audit_with_time_to_spare_gets_all_of_it(npm_only_repo, calls, replie
     2026-12-03): the gate's budget is the only bound inside a gate."""
     replies["web"] = _ok(_NPM_CLEAN)
     deps.run(_ctx(npm_only_repo, gate_deadline=time.monotonic() + 10_000))
-    assert deps.TIMEOUT_S < calls[0][2] <= 10_000
+    assert deps.TIMEOUT_S < calls[0][2] <= 10_000 + 1e-6
 
 
 def test_past_the_deadline_a_directory_is_a_timeout_and_nothing_is_launched(
