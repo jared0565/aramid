@@ -36,7 +36,10 @@ WHAT STAYS AT HEAD WHEN THE FIX IS BACKED OUT, and why each:
   - test files the commit touched (`_is_test_path`) -- a test written with
     the fix has to exist to be run against the tree without it;
   - files the command names -- a test in a file no naming rule recognises
-    is still the file under test;
+    is still the file under test. Except the finding's own file when the
+    commit modified or deleted it (channel round 366): a checker run as
+    `check.py .github/workflows/publish.yml` names the code it checks, and
+    kept at HEAD that file held the fix in the tree "without" it;
   - files the commit ADDED -- taking one away fails the command when it is
     test support (a helper, a fixture), and that failure would read as red.
     The cost is a fix that lands as a new file (a migration a harness
@@ -837,7 +840,8 @@ def _as_repo_path(root: Path, given: str) -> str:
 
 
 def red_proof(root: Path, commit: str, head: str, argv: list[str],
-              timeout_s: float, *, in_repo: bool = True, back_out=()) -> dict:
+              timeout_s: float, *, in_repo: bool = True, back_out=(),
+              finding_file: str | None = None) -> dict:
     """Show that the command FAILS without `commit`: backed out of `head`,
     or, when later commits make that impossible, at `commit` itself. Both
     are full shas, `head` the one the caller records on the event. Returns
@@ -855,13 +859,31 @@ def red_proof(root: Path, commit: str, head: str, argv: list[str],
     a tree that keeps every added file. Only a file the commit added is
     taken, never one the command names, and the event lists them. Without
     it a refusal that the test also passes, or that nothing could be taken
-    away, names the added files that stayed."""
+    away, names the added files that stayed.
+
+    `finding_file` is the file the finding is about (channel round 366). A
+    file the command names stays at HEAD as the test -- except this one:
+    when the commit modified or deleted it, it is where the fix is, and a
+    command that names it (`check.py .github/workflows/publish.yml`) names
+    the code under test, not the test. It is backed out with the fix, and
+    the event records it (`finding_file`) when the command named it -- the
+    one case where that changed what was backed out. Test support is never
+    taken."""
     base = gitutil.first_parent(root, commit)
     if base is None:
         raise Refused(f"red proof backs the fix out, and {commit[:12]} has no parent "
                       f"commit to go back to")
     changed = _changed(root, base, commit)
+    subject = (_as_repo_path(root, finding_file)
+               if isinstance(finding_file, str) and finding_file else None)
+    if subject is not None and (_is_test_support(subject) or not any(
+            rel == subject and status != "A" for status, rel in changed)):
+        subject = None
     named = _named_paths(argv)
+    # Recorded only where it changed what was backed out: named, it would
+    # have stayed.
+    taken_though_named = subject is not None and subject in named
+    named -= {subject}
     flag = "--back-out" if in_repo else "back_out"
     added = {rel for status, rel in changed if status == "A"}
     out = set()
@@ -890,6 +912,14 @@ def red_proof(root: Path, commit: str, head: str, argv: list[str],
     how = "name it with --back-out <path>" if in_repo else "name it in `back_out`"
     hint = (f" -- {commit[:12]} added {_named(spare)}, which red proof keeps at HEAD: "
             f"if the fix is in one of them, {how}") if spare else ""
+    # Round 366 item 2: a file the fix changed that stayed only because the
+    # command names it is the other way the fix can stay in the tree.
+    as_test = sorted(rel for status, rel in changed
+                     if status != "A" and rel in named and not _is_test_support(rel))
+    if as_test:
+        hint += (f" -- the test command names {_named(as_test)}, which {commit[:12]} "
+                 f"changed: red proof keeps a file the command names at HEAD, as the "
+                 f"test, unless it is the finding's own file")
     if not backed:
         raise Refused(f"{commit[:12]} changes no existing source file -- only tests, or "
                       f"only new files. Red proof backs the commit out and reruns the "
@@ -904,6 +934,8 @@ def red_proof(root: Path, commit: str, head: str, argv: list[str],
         proof = {"base": base, "control_rc": 0, "backed_out": len(backed)}
         if out:
             proof["back_out"] = sorted(out)
+        if taken_though_named:
+            proof["finding_file"] = subject
         try:
             try:
                 rc = _at_head(root, tmp / "wt", commit, head, argv, timeout_s, kept, held,

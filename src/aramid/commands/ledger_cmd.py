@@ -217,7 +217,13 @@ def _red_line(proof) -> str:
     # Finding 49124609a4b7: the files `--back-out` took away are named, and the
     # "stayed" clause no longer claims them.
     went = _backed_out_named(proof)
-    among = f", among them {went}, which it added (--back-out)" if went else ""
+    # Channel round 366: the finding's own file, backed out though named.
+    subject = proof.get("finding_file") if isinstance(proof, dict) else None
+    subject = subject if isinstance(subject, str) and subject else ""
+    parts = ([f"{went}, which it added (--back-out)"] if went else []) + (
+        [f"{subject}, the finding's own file, though the command names it"] if subject else [])
+    among = f", among them {' and '.join(parts)}" if parts else ""
+    named = "the other files the command names" if subject else "the files the command names"
     if isinstance(proof, dict) and proof.get("at") == "commit":
         # A different claim from a proof at HEAD, so a line of its own: the
         # test caught the bug as the code stood when the fix was made.
@@ -234,8 +240,7 @@ def _red_line(proof) -> str:
         other = "the other files" if went else "the files"
         red = (f"red proof: exit {proof.get('pre_fix_rc')} with that commit backed out "
                f"against {proof.get('base')} -- {proof.get('backed_out')} of its path(s)"
-               f"{among}; its tests, {other} it added and the files the command names "
-               f"stayed")
+               f"{among}; its tests, {other} it added and {named} stayed")
     else:
         red = "red proof: not run"
     return red
@@ -874,7 +879,8 @@ def cmd_ledger_resolve_fixed(root, finding_id: str, commit: str, test, reason: s
             if in_repo:
                 evidenced_close.passes_at_head(root, argv, timeout_s)
             proof = (evidenced_close.red_proof(root, sha, head, argv, timeout_s,
-                                               in_repo=in_repo, back_out=back_out)
+                                               in_repo=in_repo, back_out=back_out,
+                                               finding_file=rec.get("file"))
                      if red_proof else None)
         except evidenced_close.Refused as exc:
             print(f"aramid: ledger resolve: {exc}", file=sys.stderr)

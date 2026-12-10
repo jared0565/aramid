@@ -255,7 +255,13 @@ back to their content at HEAD after the back-out:
   the js_mutation consumer's). A test added with the fix has to exist to be
   run against the tree without it;
 - any file the command names. A test in a file no naming rule recognises is
-  still the file under test;
+  still the file under test. Amended 2026-12-10 (channel round 366): not
+  the finding's own file when the commit modified or deleted it. A checker
+  run as `check.py .github/workflows/publish.yml` names the code it checks;
+  kept, that file held the fix in the tree "without" it, and a fix to a
+  workflow file could not be proven at all. It is backed out (and left out
+  of the files brought in at the fix commit), recorded as
+  `red_proof.finding_file`;
 - every file the commit added. Taking one away fails the command when it is
   test support, and that failure would read as red.
 

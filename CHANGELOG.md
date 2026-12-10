@@ -12,6 +12,21 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+- Fixed: **red proof can prove a fix to a file the test command names as
+  its input** (channel round 366). `aramid ledger resolve --fixed
+  --red-proof` keeps every file the test command names at HEAD, as the
+  test. A checker run as `check.py .github/workflows/publish.yml` names the
+  file it checks, so the fix stayed in the tree that should be without it:
+  a fix to that file alone was refused as changing "no existing source
+  file", and one that also touched a doc was refused as a test that "does
+  not detect what that commit fixed", though the check failed on the
+  parent's file. The finding's own file, when the fix commit modified or
+  deleted it, is now backed out even when the command names it (and is not
+  brought in from HEAD when the proof moves to the fix commit); the event
+  records it as `red_proof.finding_file`. Every other named file still
+  stays at HEAD. Both refusals now also name a file the commit changed that
+  stayed only because the command names it.
+
 ## [0.21.7] — 2026-12-04
 
 No dependency changed, and nothing `aramid init` writes changed, so there is

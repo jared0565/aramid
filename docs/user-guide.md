@@ -598,6 +598,8 @@ Making a worktree runs the repo's git hooks, as making any worktree does (`post-
 
 Only that commit is backed out; commits after it stay. Three kinds of file from the commit are kept as they are at `HEAD`: its test files (with any `conftest.py`, wherever it is), the files it added, and any file the test command names. That is how a test written together with the fix is run against the code without it. "As they are at `HEAD`" includes not being there: a file the commit added that a later commit deleted stays deleted.
 
+One named file is not kept: the finding's own file, when the commit changed it. A checker run as `python check_pins.py .github/workflows/publish.yml` names the file it checks, not a test, and kept at `HEAD` that file would hold the fix in the tree that should be without it. It is backed out with the fix, and the event records it as `red_proof.finding_file`. A refusal that the test also passes without the fix, or that the commit changed no existing source file, names any other file the commit changed that stayed only because the command names it.
+
 **When the fix is itself a new file** -- a migration that a test harness replays, a new module -- keeping the files the commit added leaves the fix in the tree that should be without it, and the test passes there. Name that file: `--back-out <path>` (repeatable) takes a file the commit added away with the fix, at `HEAD` and at the fix commit alike. It takes only a file the commit added, never one the test command names, and never test support -- a test path or any `conftest.py` -- since red proof counts any failure as red and a run that lost its helper fails on an import or fixture error. It needs `--red-proof`; the event's `red_proof.back_out` lists what it took, and `ledger show` and the close message name those files. A refusal that the test also passes without the fix, or that the commit changed no existing source file, names the added files that stayed (outside the test locations, not named by the command), so you can tell when to use it:
 
 ```
@@ -606,7 +608,7 @@ aramid ledger resolve <id> --fixed <commit> --test "npm run test -w worker -- te
 
 **When a later commit changed the fix's own lines again**, git can no longer back the commit out of `HEAD`. git backs out the whole commit, so one later change that overlaps it in any file that has to be backed out is enough, and a `CHANGELOG` or a guide the fix also touched counts like source. (A conflict in a file that is kept as at `HEAD` does not count.) aramid then shows red where the fix was made, in a second worktree checked out at the commit itself:
 
-1. The files the test command names are brought in as they are at `HEAD`: the test on offer is the one you have now, and it may have been written after the fix. The test must pass. This is the control again.
+1. The files the test command names (other than the finding's own file, above) are brought in as they are at `HEAD`: the test on offer is the one you have now, and it may have been written after the fix. The test must pass. This is the control again.
 2. The files that would have been backed out are put back as the commit's parent has them. The test must now fail.
 
 That is a different proof, and aramid says which one it showed. The line it prints ends `failed (exit 1) without the fix as the code stood at <commit>`, and `aramid ledger show <id>` prints `red proof at the fix commit` with the number of files that were in conflict. It shows that your test caught the bug in the code as it was when the fix was made.
