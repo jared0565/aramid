@@ -12,6 +12,12 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.21.8] — 2026-12-10
+
+No dependency changed, and nothing `aramid init` writes changed, so there is
+nothing to re-run. Anything measured against an older version is a lead, not
+a fact. What changes for an existing repo:
+
 - Fixed: **red proof can prove a fix to a file the test command names as
   its input** (channel round 366). `aramid ledger resolve --fixed
   --red-proof` keeps every file the test command names at HEAD, as the
@@ -7789,7 +7795,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.7...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.8...HEAD
+[0.21.8]: https://github.com/jared0565/aramid/releases/tag/v0.21.8
 [0.21.7]: https://github.com/jared0565/aramid/releases/tag/v0.21.7
 [0.21.6]: https://github.com/jared0565/aramid/releases/tag/v0.21.6
 [0.21.5]: https://github.com/jared0565/aramid/releases/tag/v0.21.5
