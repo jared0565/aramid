@@ -130,6 +130,35 @@ def test_auto_resolve_when_evidence_gone(tmp_path):
     assert state["f" * 64]["status"] == "fixed"
 
 
+def _overridden_llm(tmp_path, auth):
+    _repo(tmp_path, auth)
+    led = Ledger(tmp_path / "l.db")
+    try:
+        _seed(led, _llm_finding(confirmed=False, severity=Severity.HIGH))
+        led.append(Event(EventType.FINDING_OVERRIDDEN, "r0", NOW.isoformat(),
+                         finding_id="f" * 64, payload={"reason": "accepted"}))
+        resolved = review.auto_resolve_llm(tmp_path, led, "r1", NOW.isoformat())
+        state = led.open_findings()
+        evs = [e.payload for e in led.events()
+               if e.type is EventType.FINDING_RESOLVED and e.finding_id == "f" * 64]
+    finally:
+        led.close()
+    return resolved, state["f" * 64]["status"], evs
+
+
+def test_auto_resolve_closes_an_overridden_finding_whose_quote_is_gone(tmp_path):
+    """Channel round 363 (operator 2026-12-10): an override does not outlive
+    the code it accepted; the log says it was accepted when the quote went."""
+    resolved, status, evs = _overridden_llm(tmp_path, "return safe_get(order_id, user)\n")
+    assert (resolved, status) == (["f" * 64], "fixed")
+    assert evs == [{"auto_resolved": "evidence_gone", "was": "overridden"}]
+
+
+def test_auto_resolve_keeps_an_overridden_finding_whose_quote_is_there(tmp_path):
+    resolved, status, evs = _overridden_llm(tmp_path, "    return db.get(order_id)\n")
+    assert (resolved, status, evs) == ([], "overridden", [])
+
+
 def test_auto_resolve_keeps_live_finding(tmp_path):
     _repo(tmp_path, "    return  db.get( order_id )\n")
     led = Ledger(tmp_path / "l.db")

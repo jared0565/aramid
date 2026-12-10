@@ -666,11 +666,13 @@ A clean checkout does not keep out what is installed, and part of that lies insi
 
 The close writes `fixed`. The event carries the commit, the command, the `HEAD` the test passed at, your reason, the red proof and whether it came from the command line or through MCP; `aramid ledger show <id>` prints them, including `red proof: not run` when there was none, and `aramid ledger filter --json` names the route in `resolved_by` (`evidenced_close`). If a later review raises the same finding again, it re-opens.
 
-Do not use `aramid override` for a fix. An override records an accepted risk, and it is final: a later review that raises the finding again changes nothing. Do not use `.aramid-suppressions.toml` either. A suppression asserts something is *acceptable*; this one is *fixed*, and the entry would never go stale, because the quote never moves.
+Do not use `aramid override` for a fix. An override records an accepted risk, and while the quote is there it is final: a later review that raises the finding again changes nothing. Do not use `.aramid-suppressions.toml` either. A suppression asserts something is *acceptable*; this one is *fixed*, and the entry would never go stale, because the quote never moves.
 
 ### Suppressing a finding for the whole team — `.aramid-suppressions.toml`
 
 `aramid override` writes to the ledger in `.aramid/`, which is gitignored. That is deliberate — it is the "quiet this for me, on this machine" channel, and because nobody else can review it, it is limited to WARN-tier findings.
+
+An override accepts specific code, and it lasts as long as that code does. While the flagged line is there, the finding stays `overridden`, however often it is reported again. Once a run that examined the file no longer finds it — the line deleted, the file gone, an LLM finding's quote gone, a mutation survivor's line rewritten — the row closes as `fixed` by the same rule as an open finding, and the log marks the close `was: overridden`. If the identical line comes back, it is a new `open` finding that has to be accepted again. A line rewritten in place closes as `superseded`, and the finding on the new line is open.
 
 The decision a *team* makes goes in `.aramid-suppressions.toml` at the repo root. **Commit it.** It is a plain TOML list, and it accepts any tier:
 

@@ -53,7 +53,7 @@ import subprocess
 from datetime import datetime, timezone
 
 from aramid.ledger import Ledger, resolve_departed
-from aramid.models import Finding, Gate, Severity, Verdict
+from aramid.models import Event, EventType, Finding, Gate, Severity, Verdict
 
 NOW = datetime(2026, 7, 13, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -172,6 +172,36 @@ def test_a_producer_finding_on_a_departed_file_resolves(tmp_path):
         assert led.open_findings()["a" * 64]["status"] == "fixed"
     finally:
         led.close()
+
+
+def _overridden_producer(tmp_path, *committed):
+    _repo(tmp_path, *committed)
+    led = Ledger(tmp_path / "l.db")
+    try:
+        _seed(led, _finding(tool="red-proof", file="tests/unit/test_gone.py"))
+        led.append(Event(EventType.FINDING_OVERRIDDEN, "r0", NOW.isoformat(),
+                         finding_id="a" * 64, payload={"reason": "accepted"}))
+        got = resolve_departed(led, "r1", NOW.isoformat(), root=tmp_path,
+                               tool="red-proof", present_ids=set())
+        status = led.open_findings()["a" * 64]["status"]
+        evs = [e.payload for e in led.events()
+               if e.type is EventType.FINDING_RESOLVED and e.finding_id == "a" * 64]
+    finally:
+        led.close()
+    return got, status, evs
+
+
+def test_an_overridden_producer_finding_on_a_departed_file_resolves(tmp_path):
+    """Channel round 363 (operator 2026-12-10): an override does not outlive
+    the code it accepted; the log says it was accepted when the file went."""
+    got, status, evs = _overridden_producer(tmp_path)
+    assert (got, status) == (["a" * 64], "fixed")
+    assert evs == [{"auto_resolved": "file_departed", "was": "overridden"}]
+
+
+def test_an_overridden_producer_finding_on_a_present_file_stays_overridden(tmp_path):
+    got, status, evs = _overridden_producer(tmp_path, "tests/unit/test_gone.py")
+    assert (got, status, evs) == ([], "overridden", [])
 
 
 def test_resolve_departed_leaves_a_present_file_alone(tmp_path):

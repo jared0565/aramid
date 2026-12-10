@@ -9,7 +9,7 @@ import pytest
 
 from aramid import gitutil, pipeline
 from aramid.ledger import Ledger
-from aramid.models import Gate, Severity, Verdict
+from aramid.models import Event, EventType, Gate, Severity, Verdict
 from aramid.normalizer import RawFinding, normalize
 from aramid.runners import gitleaks, inline
 
@@ -38,10 +38,14 @@ def _open_row(tmp_path, tool):
     return ledger, found[0].id
 
 
-def _ask(tmp_path, monkeypatch, tool, answers, mode="range", scope=frozenset({"cfg.py"})):
+def _ask(tmp_path, monkeypatch, tool, answers, mode="range", scope=frozenset({"cfg.py"}),
+         overridden=False):
     """`answers`: rev -> what `gitleaks.rescan` returns there. The revisions
     asked, in order, ride on the result."""
     ledger, fid = _open_row(tmp_path, tool)
+    if overridden:
+        ledger.append(Event(EventType.FINDING_OVERRIDDEN, "ov", "2026-10-26T00:00:00Z",
+                            finding_id=fid, payload={"reason": "accepted"}))
     asked = []
 
     def rescan(root, files, rev, gate_deadline):
@@ -71,6 +75,16 @@ def test_a_label_any_revision_could_not_vouch_for_keeps_its_rows_open(tmp_path, 
                for rev in (_A, _B)}
     kept, fid, _ = _ask(tmp_path, monkeypatch, inline.GITLEAKS, answers)
     assert kept == {fid}
+
+
+def test_an_overridden_row_is_rescanned_too(tmp_path, monkeypatch):
+    """Channel round 363: `record_run` now closes an overridden row whose
+    line is gone, by the open row's rule. A patch scan never reports a line
+    the change leaves alone, so without the re-scan an overridden secret
+    still in the file would be written `fixed`."""
+    kept, fid, asked = _ask(tmp_path, monkeypatch, gitleaks.NAME,
+                            {":": ([gitleaks.NAME], _BOTH)}, mode="staged", overridden=True)
+    assert kept == {fid} and asked == [":"]
 
 
 def test_a_row_no_revision_still_holds_may_close(tmp_path, monkeypatch):

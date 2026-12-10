@@ -19,7 +19,7 @@ from typing import Callable
 from aramid import diagnostics, gitutil
 from aramid.departure import Departure
 from aramid.fingerprint import normalize_path
-from aramid.ledger import _resolved_root, note_yield
+from aramid.ledger import RESOLVABLE_STATUSES, _resolved_root, departed_payload, note_yield
 from aramid.models import Event, EventType, Finding, Gate, Severity, Source, Verdict
 
 TOOL = "mutation"
@@ -298,9 +298,10 @@ def auto_resolve_line_departed(ledger, run_id: str, at: str, *, root,
     reads the file and asks the re-test's own question -- is there a line
     this id could be regenerated from (`_survivor_lines`, the re-test's
     own prefilter) -- which is why it may write a bare `fixed` where
-    gap_addressed may only write `pending_retest`. Both `open` and
+    gap_addressed may only write `pending_retest`. `open` and
     `pending_retest` rows are candidates -- the stranded state IS
-    pending_retest. Suppressed ids are not skipped: an adjudicated
+    pending_retest -- and `overridden` ones since channel round 363: an
+    acceptance does not outlive its line (marked `was: overridden`). Suppressed ids are not skipped: an adjudicated
     equivalent mutant on a line that is gone is gone.
 
     THE FILE AT THE CERTIFIED REVISIONS, NOT ON DISK (llm-review 88a4fab2,
@@ -374,7 +375,8 @@ def auto_resolve_line_departed(ledger, run_id: str, at: str, *, root,
         state = {}
     for fid, rec in state.items():
         try:
-            if rec.get("tool") != TOOL or rec.get("status") not in ("open", "pending_retest"):
+            if rec.get("tool") != TOOL or rec.get("status") not in (*RESOLVABLE_STATUSES,
+                                                                    "pending_retest"):
                 continue
             rel = str(rec.get("file") or "")
             op = str(rec.get("rule") or "")
@@ -394,7 +396,7 @@ def auto_resolve_line_departed(ledger, run_id: str, at: str, *, root,
                     bool(_survivor_lines(rel, fid, text.splitlines(), op))):
                 continue                       # another branch's own commits carry it (FN-58)
             ledger.append(Event(EventType.FINDING_RESOLVED, run_id, at, finding_id=fid,
-                                payload={"auto_resolved": "line_departed"}))
+                                payload=departed_payload(rec, {"auto_resolved": "line_departed"})))
             resolved.append(fid)
         except Exception:
             skipped += 1

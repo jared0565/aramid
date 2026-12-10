@@ -26,6 +26,27 @@ to publish a tag that disagrees with it.
   records it as `red_proof.finding_file`. Every other named file still
   stays at HEAD. Both refusals now also name a file the commit changed that
   stayed only because the command names it.
+- Changed: **an override no longer outlives the code it accepted** (channel
+  round 363; operator decision 2026-12-10). Only `open` findings closed
+  when their code went, so an overridden finding stayed `overridden` for
+  good after its line was deleted, while an open one beside it closed by
+  itself, and no command lifted it. If the identical line came back, it
+  came back silently accepted. Now every resolver that closes a finding
+  because its code is gone closes an overridden one by the same rule:
+  absence in a run that examined the file, a departed file, an LLM
+  finding's quote gone, a mutation survivor's line gone. The resolution is
+  marked `was: overridden` in the log. A rewritten line is `superseded` and
+  its successor is `open`. The identical line coming back is a new `open`
+  finding to accept again. Closes on proof (a re-test, a test added, red
+  proof) are unchanged, and an overridden finding that is still found stays
+  overridden. A staged or range gitleaks scan now re-scans overridden rows
+  before closing them, as it already did for open ones.
+
+  What changes for an existing repo: overridden findings whose code is
+  already gone close as `fixed` as later gate runs reach them (a tool's own
+  absence closes only when a run examines that file), so `aramid status`
+  moves them from `overridden` to `fixed`. Nothing
+  is re-opened by this, and no finding blocks because of it.
 
 ## [0.21.7] — 2026-12-04
 

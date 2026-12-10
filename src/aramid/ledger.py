@@ -332,7 +332,7 @@ def resolve_departed(ledger, run_id: str, at: str, *, root, tool: str,
     skipped = 0
     considered = 0
     for fid, rec in ledger.open_findings().items():
-        if rec.get("tool") != tool or rec.get("status") != "open" \
+        if rec.get("tool") != tool or rec.get("status") not in RESOLVABLE_STATUSES \
            or fid in present_ids:
             continue
         considered += 1
@@ -340,7 +340,8 @@ def resolve_departed(ledger, run_id: str, at: str, *, root, tool: str,
             if _departed(departure, rec.get("file")):
                 ledger.append(Event(EventType.FINDING_RESOLVED, run_id, at,
                                     finding_id=fid,
-                                    payload={"auto_resolved": "file_departed"}))
+                                    payload=departed_payload(
+                                        rec, {"auto_resolved": "file_departed"})))
                 resolved.append(fid)
         except Exception:
             skipped += 1
@@ -479,6 +480,25 @@ def resolve_repaired(ledger, run_id: str, at: str, *, tool: str, reason: str,
 # otherwise read as a rewrite, which is the opposite lie.
 _REWRITE_WINDOW = 40
 
+# The statuses a run that examined a row's file and no longer found it
+# resolves. `overridden` since channel round 363 (operator decision
+# 2026-12-10): an acceptance is a judgement about specific code (ruling
+# 2026-11-29), so once that code is gone the row closes by the same rule as
+# an open one, and the identical line coming back is detected `open` again
+# instead of returning silently accepted. Still-present overridden rows stay
+# overridden (spec section 10 item 3).
+RESOLVABLE_STATUSES = ("open", "overridden")
+
+
+def departed_payload(rec: dict, payload: dict) -> dict:
+    """`payload` for a resolution because the code is gone, marked
+    `was: overridden` when the row was an accepted one (round 363), so the
+    log tells a closed acceptance from a closed open finding. Every resolver
+    of that kind uses it; the ones that close on proof do not widen."""
+    if rec.get("status") == "overridden":
+        return {**payload, "was": "overridden"}
+    return payload
+
 
 def _successors(state: dict, present: set[str], findings: list, new_ids: list[str]) -> dict[str, str]:
     """Map each open finding that vanished this run to the NEW finding that
@@ -489,7 +509,7 @@ def _successors(state: dict, present: set[str], findings: list, new_ids: list[st
     at exactly the moment the call is being rewritten."""
     fresh = [f for f in findings if f.id in set(new_ids)]
     vanished = [(fid, rec) for fid, rec in state.items()
-                if rec.get("status") == "open" and fid not in present]
+                if rec.get("status") in RESOLVABLE_STATUSES and fid not in present]
     pairs = []
     for fid, rec in vanished:
         for f in fresh:
@@ -730,7 +750,7 @@ class Ledger:
             # run's own scan read only a patch (pipeline._rescan_before_closing).
             # Present, so never resolved, and never detected, so they block
             # nothing the patch scan did not.
-            if rec["status"] != "open" or fid in present or fid in still_found:
+            if rec["status"] not in RESOLVABLE_STATUSES or fid in present or fid in still_found:
                 continue
             # `unvouched_files`: files this run could hand no tool, by the name
             # a finding about one was recorded under (pipeline: a name that is
@@ -818,7 +838,7 @@ class Ledger:
                 if fid in successors:
                     payload = {"auto_resolved": "rewritten", "superseded_by": successors[fid]}
                 self.append(Event(EventType.FINDING_RESOLVED, run_id, at, finding_id=fid,
-                                  payload=payload))
+                                  payload=departed_payload(rec, payload)))
         # `at` is the run's IDENTITY stamp and every event in the run carries
         # it, so on its own RUN_FINISHED could not tell a ten-minute gate from
         # a one-second one (interop round 130 s3 -- the consumer had to read

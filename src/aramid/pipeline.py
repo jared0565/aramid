@@ -1034,7 +1034,8 @@ def _rescan_before_closing(root: Path, mode: str, certified, ledger: Ledger,
         return frozenset()
     present = {f.id for f in findings}
     rows = {fid: rec for fid, rec in ledger.open_findings().items()
-            if rec.get("status") == "open" and fid not in present
+            # Every status `record_run` would close (round 363: overridden too).
+            if rec.get("status") in ledger_mod.RESOLVABLE_STATUSES and fid not in present
             and rec.get("tool") in _GITLEAKS_LABELS and rec.get("tool") in scope_tools
             and rec.get("file") in scope_files}
     if not rows:

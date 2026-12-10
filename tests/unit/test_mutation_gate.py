@@ -600,7 +600,7 @@ def _commit(root, rel, text):
 
 
 def _line_departed(tmp_path, source, *, status_pending=False, root="same",
-                   worktree=None, untracked=False):
+                   worktree=None, untracked=False, overridden=False):
     """`source` is what HEAD holds for X (None: X is not in the repo at all);
     `worktree` overrides what sits on disk after the commit, uncommitted;
     `untracked` writes `source` to disk without committing it."""
@@ -618,6 +618,9 @@ def _line_departed(tmp_path, source, *, status_pending=False, root="same",
         if status_pending:
             led.append(Event(EventType.FINDING_RESOLVED, "r0", NOW, finding_id=fid,
                              payload={"auto_resolved": "gap_addressed", "pending_retest": True}))
+        if overridden:
+            led.append(Event(EventType.FINDING_OVERRIDDEN, "r0", NOW, finding_id=fid,
+                             payload={"reason": "accepted"}))
         resolved = mutation_gate.auto_resolve_line_departed(
             led, "r1", NOW, root=(tmp_path if root == "same" else root))
         rec = led.open_findings()[fid]
@@ -643,6 +646,23 @@ def test_a_pending_retest_survivor_whose_line_was_rewritten_resolves_too(tmp_pat
                                              status_pending=True)
     assert resolved == [fid]
     assert rec["status"] == "fixed" and len(evs) == 1
+
+
+def test_an_overridden_survivor_whose_line_was_rewritten_resolves(tmp_path):
+    """Channel round 363 (operator 2026-12-10): an override does not outlive
+    the code it accepted. Same rule as an open survivor, and the log says it
+    was accepted when the line went."""
+    fid, resolved, rec, evs = _line_departed(tmp_path, ADULT.replace("age >= 18", "age >= 21"),
+                                             overridden=True)
+    assert resolved == [fid]
+    assert rec["status"] == "fixed"
+    assert [e.payload for e in evs] == [{"auto_resolved": "line_departed",
+                                         "was": "overridden"}]
+
+
+def test_an_overridden_survivor_whose_line_is_still_there_stays_overridden(tmp_path):
+    fid, resolved, rec, evs = _line_departed(tmp_path, ADULT, overridden=True)
+    assert resolved == [] and rec["status"] == "overridden" and evs == []
 
 
 def test_a_survivor_whose_line_is_still_in_the_file_is_left_alone(tmp_path):

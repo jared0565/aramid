@@ -12,7 +12,7 @@ from aramid import config as config_mod
 from aramid import diagnostics, gitutil, triage
 from aramid.departure import Departure
 from aramid.fingerprint import compute_fingerprint, normalize_line
-from aramid.ledger import note_yield
+from aramid.ledger import RESOLVABLE_STATUSES, departed_payload, note_yield
 from aramid.models import Event, EventType, Finding, Gate, Severity, Source, Verdict
 
 
@@ -491,9 +491,11 @@ def auto_resolve_llm(root: Path, ledger, run_id: str, at: str,
     again re-opens it.
 
     Not `aramid override`, which this docstring recommended until FN-36. An
-    override records an accepted risk, not a fix, and it is final: the
-    llm-review dedupe drops an `overridden` id before anything is recorded,
-    and `Ledger.record_run` does not re-open one. The earlier text said the
+    override records an accepted risk, not a fix, and while its quote stays
+    it is final: the llm-review dedupe drops an `overridden` id before
+    anything is recorded, and `Ledger.record_run` does not re-open one. (An
+    overridden finding whose quote is gone resolves here like an open one,
+    marked `was: overridden` -- channel round 363, operator 2026-12-10.) The earlier text said the
     next drain would "re-raise the finding, meaning the fix was incomplete";
     for an overridden finding that could not happen. Not
     `.aramid-suppressions.toml` either: a suppression asserts something is
@@ -504,7 +506,7 @@ def auto_resolve_llm(root: Path, ledger, run_id: str, at: str,
     considered = 0
     departure = Departure(root, revs, pushed)
     for fid, rec in ledger.open_findings().items():
-        if rec.get("source") != "llm" or rec.get("status") != "open":
+        if rec.get("source") != "llm" or rec.get("status") not in RESOLVABLE_STATUSES:
             continue
         considered += 1
         # Per-record guard (fail-safe requirement): a MALFORMED rec (e.g.
@@ -543,7 +545,7 @@ def auto_resolve_llm(root: Path, ledger, run_id: str, at: str,
                     and _quote_elsewhere(root, rec["evidence"], quote, departure.revs()):
                 continue
             ledger.append(Event(EventType.FINDING_RESOLVED, run_id, at, finding_id=fid,
-                                payload={"auto_resolved": "evidence_gone"}))
+                                payload=departed_payload(rec, {"auto_resolved": "evidence_gone"})))
             resolved.append(fid)
         except gitutil.GitTimeout:
             raise
