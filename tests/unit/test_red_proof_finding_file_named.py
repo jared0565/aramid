@@ -208,6 +208,18 @@ def test_ledger_show_names_the_finding_file_backed_out_though_named(at, line):
     assert lc._red_line(proof) == line
 
 
+@pytest.mark.parametrize("bad", [7, ["x.yml"], {"path": "x.yml"}])
+def test_ledger_show_ignores_a_finding_file_that_is_not_a_string(bad):
+    """The log is read back as written, by any version: a `finding_file` that
+    is not a non-empty string names nothing, and the line reads as a proof
+    without one (drain mutant `and -> or` at ledger_cmd.py:222)."""
+    proof = {"at": "head", "base": "b0", "control_rc": 0, "pre_fix_rc": 1,
+             "backed_out": 1}
+    line = lc._red_line({**proof, "finding_file": bad})
+    assert "the finding's own file" not in line
+    assert line == lc._red_line(proof)
+
+
 def test_a_finding_file_the_fix_did_not_touch_records_nothing(repo):
     """The fix landed elsewhere: the finding's file is not among what the
     commit changed, so the event does not claim it was backed out."""
