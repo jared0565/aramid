@@ -1,16 +1,16 @@
-"""Go red the day a semgrep release lets mcp, opentelemetry-api or wcmatch past its pin.
+"""Go red the day a semgrep release lets mcp or wcmatch past its pin.
 
-WHY THIS EXISTS. aramid depends on semgrep, and semgrep pins three packages
-that carry advisories: `mcp==1.29.0`, `opentelemetry-api~=1.37.0` and
-`wcmatch~=8.3`. Every install of aramid carries all three. aramid imports none
-of them (src/aramid/mcp.py is a stdlib-only stdio server, and nothing in
-aramid imports opentelemetry or wcmatch), so those ledger rows were overridden
-or suppressed as unreachable, with one plan for each (the operator: 2026-10-30
-for mcp, 2026-11-16 for opentelemetry-api, 2026-11-21 for wcmatch).
-Once a semgrep release admits a fixed version, raise this repo's semgrep floor
-to that release, which clears the advisories for every consumer. Until this
-script, "has semgrep moved?" was a manual check at the start of each session --
-a reminder that lives only in whoever remembers it.
+WHY THIS EXISTS. aramid depends on semgrep, and semgrep pins two packages
+that carry advisories: `mcp==1.29.0` and `wcmatch~=8.3`. Every install of
+aramid carries both. aramid imports neither (src/aramid/mcp.py is a
+stdlib-only stdio server, and nothing in aramid imports wcmatch), so those
+ledger rows were overridden as unreachable, with one plan for each (the
+operator: 2026-10-30 for mcp, 2026-11-21 for wcmatch). Once a semgrep release
+admits a fixed version, raise this repo's semgrep floor to that release, which
+clears the advisories for every consumer. Until this script, "has semgrep
+moved?" was a manual check at the start of each session -- a reminder that
+lives only in whoever remembers it. opentelemetry-api was watched here too
+until semgrep 1.188.0 moved its pin to ~=1.45.2 and the floor went to 1.189.0.
 
 WHAT IT READS. The newest semgrep release on PyPI and the Requires-Dist lines
 in EVERY one of its wheels (PEP 658 metadata files). The JSON API's
@@ -23,12 +23,11 @@ something installable. A line gated on an extra (`; extra == "..."`) is not a
 dependency of a plain install, so a semgrep whose only line for a package is
 one has dropped it as far as aramid is concerned.
 
-SEVERAL LINES CAN HOLD ONE PACKAGE BACK. opentelemetry-sdk and the OTLP
-exporter are numbered in lockstep with opentelemetry-api: sdk 1.37.0 requires
-`opentelemetry-api==1.37.0`, and the exporter requires `opentelemetry-sdk~=
-1.37.0` (read 2026-11-16). semgrep pins all three at `~=1.37.0`, so a release
-that moved only its api line would still install api 1.37.x. A fixed version
-must be admitted by EVERY semgrep line watched for that package.
+SEVERAL LINES CAN HOLD ONE PACKAGE BACK. A package numbered in lockstep with
+others (opentelemetry-api with its sdk and OTLP exporter, when it was watched
+here) is held back by each of their semgrep lines, so WATCHED names every
+Requires-Dist line for a package and a fixed version must be admitted by ALL
+of them. Today every watched package has one line.
 
 WHY A FILE AND NOT AN INLINE STEP. So tests/unit/test_semgrep_mcp_watch.py can
 run it against a `--snapshot` of what it would read and pin every outcome
@@ -72,10 +71,6 @@ PREFIX = "semgrep-mcp-watch:"
 # all four again. A version clears them only outside both ranges, so a semgrep
 # that admits nothing but mcp 2.0-2.1 is still blocked.
 MCP_AFFECTED = ((None, Version("1.30.0")), (Version("2.0.0"), Version("2.2.0")))
-# The two advisories against opentelemetry-api 1.37.0 (GHSA-xcq7-p3pf-p88h /
-# CVE-2026-114603, fixed in 1.45.1; GHSA-mf5v-w3w3-f6cg / CVE-2026-126360,
-# fixed in 1.45.2; OSV, read 2026-11-16): 1.45.1 still carries the second.
-OTEL_AFFECTED = ((None, Version("1.45.2")),)
 # The advisory against wcmatch (GHSA-53pm-wgxf-c6qf / CVE-2026-132276:
 # polynomial-time matching of a name against a multi-star pattern, default
 # flags; affected from 0, fixed in 11.2; OSV, read 2026-11-22). semgrep 1.186.0
@@ -85,9 +80,6 @@ WCMATCH_AFFECTED = ((None, Version("11.2")),)
 #             affected ranges, how the ranges read in a message)
 WATCHED = {
     "mcp": (("mcp",), MCP_AFFECTED, "<1.30.0 or >=2.0.0,<2.2.0"),
-    "opentelemetry-api": (("opentelemetry-api", "opentelemetry-sdk",
-                           "opentelemetry-exporter-otlp-proto-http"),
-                          OTEL_AFFECTED, "<1.45.2"),
     "wcmatch": (("wcmatch",), WCMATCH_AFFECTED, "<11.2"),
 }
 ROOT = Path(__file__).resolve().parents[2]

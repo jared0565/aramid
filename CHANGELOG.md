@@ -12,6 +12,26 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+### Changed
+
+- **The semgrep floor is 1.189.0, up from 1.137.** A dependency changed:
+  upgrade aramid to pick it up. Every semgrep up to 1.187.0 pins
+  `opentelemetry-api`, `-sdk` and the OTLP exporter at `~=1.37.0`, under
+  CVE-2026-114603 and CVE-2026-126360; semgrep 1.188.0 moved all three to
+  `~=1.45.2`, clear of both. A fresh install already resolved the newest
+  semgrep, so pip-audit's resolution of aramid does not change; what the floor
+  removes is pip backtracking to the old pin on a resolver conflict, and an
+  existing install keeping an older semgrep. 1.189.0 rather than 1.188.0
+  because it is the release the full pre-push gate was measured on.
+- **macOS on Intel:** semgrep has published no macOS x86_64 wheel since
+  1.183.0 (1.182.1 was the last). A default `pip install` there already picks
+  the newest semgrep and builds it from its sdist, so nothing changes for it;
+  what the floor removes is falling back to an older release with
+  `--prefer-binary` or `--only-binary`. No CI leg runs on Intel macOS.
+- The daily `semgrep-mcp-watch` workflow no longer watches opentelemetry-api
+  (it went red on 2026-12-03, when semgrep 1.188.0 admitted the fix). It still
+  watches mcp (`mcp==1.29.0`) and wcmatch (`wcmatch~=8.3`).
+
 ## [0.21.8] — 2026-12-10
 
 No dependency changed, and nothing `aramid init` writes changed, so there is

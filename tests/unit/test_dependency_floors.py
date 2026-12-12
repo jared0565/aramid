@@ -32,7 +32,22 @@ def test_semgrep_floor_excludes_the_pkg_resources_generation():
     # passed. The floor turns that backtrack into a loud install failure.
     spec = _requirement("semgrep").specifier
     assert not spec.contains("1.136.0"), spec
-    assert spec.contains("1.137.0"), spec
+
+
+def test_semgrep_floor_excludes_the_vulnerable_opentelemetry_pin():
+    # Every semgrep up to 1.187.0 requires opentelemetry-api, -sdk and the
+    # OTLP exporter at ~=1.37.0, so every install carried CVE-2026-114603
+    # (fixed in 1.45.1) and CVE-2026-126360 (fixed in 1.45.2). semgrep 1.188.0
+    # moved all three lines to ~=1.45.2 (PEP 658 metadata of all 6 wheels; the
+    # semgrep-mcp-watch run of 2026-12-03 went red on it). The floor is 1.189.0
+    # rather than 1.188.0 because 1.189.0 is the release the full pre-push gate
+    # passed on (7048/7048, 2026-12-11). A floor below 1.188.0 lets pip
+    # backtrack to the vulnerable pin on any resolver conflict, the way it
+    # backtracked to 1.136.0 above.
+    spec = _requirement("semgrep").specifier
+    assert not spec.contains("1.187.0"), spec
+    assert not spec.contains("1.188.0"), spec
+    assert spec.contains("1.189.0"), spec
 
 
 # There is deliberately no test for semgrep 1.179.0 any more. It was excluded
