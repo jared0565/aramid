@@ -12,6 +12,16 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A session start reads the ledger's event log once, not eight times.** The
+  session-start hook read the whole log again for each line it builds, which
+  put it at its own 2-second budget in a repo with a long history. In a repo
+  with 15,896 events a session start took a median of 1.83 s and now takes
+  0.88 s (seven runs each, measured 2026-12-18), and it prints exactly what
+  it printed before. A repo with a short history gains little. Nothing
+  `aramid init` writes changed.
+
 ## [0.21.9] — 2026-12-12
 
 A dependency changed: upgrade aramid to pick up the new semgrep floor.
