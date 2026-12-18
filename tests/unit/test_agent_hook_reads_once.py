@@ -37,8 +37,15 @@ def reads(monkeypatch):
 
 
 def seeded(tmp_path):
-    """A repo whose ledger holds two runs (one finding found, then gone) and
-    one event of each other kind the hook's helpers read a payload from."""
+    """A repo whose ledger makes the hook's lines depend on more than its
+    first read (open findings, some of them new since a baseline, and a tool
+    skipped in every run), and holds one event of each kind the hook's
+    helpers read a payload from.
+
+    Seeded thinner, the two tests that compare what the block serves could
+    not fail: with no open finding, no baseline and no skipped tool, every
+    line after the first was the same whatever the later reads returned
+    (found in review, 2026-12-18)."""
     r = _repo(tmp_path)
     led = Ledger(r / ".aramid" / "ledger.db")
     led.record_run("r1", "2026-01-01T00:00:01+00:00", "pre-push", {"ruff"}, {"app.py"}, [_f("id1", file="app.py")])
@@ -47,6 +54,22 @@ def seeded(tmp_path):
                      payload={"consumer": "llm-review", "state": "ok", "note": "", "duration_s": 1.5}))
     led.append(Event(EventType.RESOLVER_YIELD, "y1", "2026-01-01T00:00:04+00:00",
                      payload={"resolver": "r", "tool": "ruff", "considered": 2, "resolved": 1}))
+    # Seven findings in another file, and semgrep expected but not run.
+    led.record_run("r3", "2026-01-01T00:00:05+00:00", "pre-push", {"ruff"}, {"b.py"},
+                   [_f(f"id{n}", file="b.py") for n in range(2, 9)],
+                   expected_tools={"ruff", "semgrep"})
+    led.write_baseline("b1", "2026-01-01T00:00:06+00:00", {"id2"})
+    # One transition of each kind whose payload `_materialize` reads. id1's
+    # `finding_resolved` came from r2; id2, id3 and id8 end up open.
+    for kind, fid, payload in (
+            (EventType.FINDING_MOVED, "id3", {"line": 9}),
+            (EventType.FINDING_OVERRIDDEN, "id4", {"reason": "accepted"}),
+            (EventType.FINDING_NOT_A_SECRET, "id5", {"reason": "a fixture"}),
+            (EventType.FINDING_UNREACHABLE, "id6", {"reason": "dead code"}),
+            (EventType.FINDING_OUT_OF_SCOPE, "id7", {"reason": "vendored"}),
+            (EventType.FINDING_OVERRIDDEN, "id8", {"reason": "accepted"}),
+            (EventType.FINDING_OVERRIDE_INVALIDATED, "id8", {"cause": "the code changed"})):
+        led.append(Event(kind, "t1", "2026-01-01T00:00:07+00:00", finding_id=fid, payload=payload))
     led.close()
     return r
 
@@ -77,7 +100,12 @@ def test_the_block_prints_what_was_printed_without_it(tmp_path, monkeypatch):
     with_block = ah._posture_context(r)
     as_shipped(monkeypatch)
     assert ah._posture_context(r) == with_block
-    assert "aramid: open findings: " in with_block
+    # Each of these lines comes from a different read of the log, so the
+    # comparison above fails if the block serves a later read wrongly.
+    lines = with_block.split("\n")
+    assert lines[0].startswith("aramid: open findings: 3 (")
+    assert lines[1:4] == ["aramid: NEW since baseline: 2", "aramid: per-tool skip streaks:",
+                          "aramid:   semgrep: skipped last 3 pre-push run(s)"]
 
 
 def test_no_helper_changes_an_event_it_was_handed(tmp_path, monkeypatch):

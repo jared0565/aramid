@@ -680,12 +680,12 @@ class Ledger:
 
         Every `events()` call in the block returns the events of its first
         read, each call in a list of its own. It is one picture of the log
-        for one piece of work (the session-start hook builds eight lines from
-        it): a row another process appends meanwhile is not seen until the
-        block ends. A write through THIS ledger is never hidden: `append`
-        and `compact` drop the picture, and the next call reads again. The
-        events themselves are shared between the lists, so a caller treats
-        them as read-only.
+        for one piece of work (the session-start hook's helpers ask for the
+        log eight times): a row another process appends meanwhile is not seen
+        until the block ends. A write through THIS ledger is never hidden:
+        `append` and `compact` drop the picture, and the next call reads
+        again. The events themselves are shared between the lists, so a
+        caller treats them as read-only.
 
         Outside a block nothing is kept: the log is not append-only
         (`compact` deletes rows), and a picture with no end would hand a

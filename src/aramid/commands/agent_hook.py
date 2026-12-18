@@ -354,9 +354,9 @@ def _posture_context(repo: Path) -> str:
     cfg = config_mod.load_config(repo)
     ledger = Ledger(repo / ".aramid" / "ledger.db")
     try:
-        # One read of the event log for every line below: each helper used
-        # to read all of it again, eight times a session start (1.2 s of a
-        # 2 s budget in a repo with 15,860 events, measured 2026-12-18).
+        # One read of the event log for everything below: the helpers used
+        # to read all of it eight times between them (0.95 s of a 2 s
+        # budget in a repo with 15,896 events, measured 2026-12-18).
         with ledger.read_once():
             state = ledger.open_findings()
             # The block's fixed lines (`_FIXED`) lead it, ahead of any handover:
