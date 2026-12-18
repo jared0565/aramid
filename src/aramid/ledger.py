@@ -626,6 +626,11 @@ class Ledger:
         # the row written at once.
         self.defer_finish = False
         self._unfinished: dict[str, tuple[str, dict]] = {}
+        # `read_once`: how many of its blocks are open on this ledger, and
+        # what the block's one read of the log returned (None: not read yet,
+        # or dropped by a write through this ledger).
+        self._read_once_open = 0
+        self._held: list[Event] | None = None
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._c = sqlite3.connect(str(db_path))
         try:
@@ -655,11 +660,45 @@ class Ledger:
             (str(event.type), event.run_id, event.at, event.finding_id,
              json.dumps(event.payload)))
         self._c.commit()
+        self._held = None       # a `read_once` block never hides this ledger's own write
 
     def events(self) -> list[Event]:
+        if not self._read_once_open:
+            return self._read_events()
+        if self._held is None:
+            self._held = self._read_events()
+        return list(self._held)     # each caller its own list: one may sort or empty it
+
+    def _read_events(self) -> list[Event]:
         rows = self._c.execute(
             "SELECT type,run_id,at,finding_id,payload FROM events ORDER BY seq").fetchall()
         return [Event(_event_type(t), r, a, fid, json.loads(p)) for t, r, a, fid, p in rows]
+
+    @contextlib.contextmanager
+    def read_once(self):
+        """A block in which `events()` on this ledger reads the log one time.
+
+        Every `events()` call in the block returns the events of its first
+        read, each call in a list of its own. It is one picture of the log
+        for one piece of work (the session-start hook builds eight lines from
+        it): a row another process appends meanwhile is not seen until the
+        block ends. A write through THIS ledger is never hidden: `append`
+        and `compact` drop the picture, and the next call reads again. The
+        events themselves are shared between the lists, so a caller treats
+        them as read-only.
+
+        Outside a block nothing is kept: the log is not append-only
+        (`compact` deletes rows), and a picture with no end would hand a
+        long-lived ledger events that are no longer true. A block inside a
+        block adds nothing; the outermost one ends the picture, also when
+        its body raises."""
+        self._read_once_open += 1
+        try:
+            yield
+        finally:
+            self._read_once_open -= 1
+            if not self._read_once_open:
+                self._held = None
 
     def close(self): self._c.close()
 
@@ -1030,7 +1069,10 @@ class Ledger:
         # circular.
         from aramid.queue import QUEUED, materialize_queue
 
-        full_events = self.events()
+        # Read from the log, never from a `read_once` block's picture: an item
+        # another process queued after that picture was taken would not be
+        # in `queued_ids`, and its rows would be deleted below.
+        full_events = self._read_events()
         queued_ids = {item.id for item in materialize_queue(full_events).values()
                       if item.state == QUEUED}
         queue_types = {EventType.QUEUE_ITEM_ADDED.value,
@@ -1078,4 +1120,5 @@ class Ledger:
         if to_delete:
             self._c.executemany("DELETE FROM events WHERE seq=?", [(s,) for s in to_delete])
             self._c.commit()
+            self._held = None       # as in `append`: this ledger's own write is never hidden
         return len(to_delete)
