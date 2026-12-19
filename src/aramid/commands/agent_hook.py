@@ -54,9 +54,9 @@ quoted never does (`echo "git commit --no-verify"` is one token, not a
 Budget: < 2 s. Reads only the local ledger, the config and, for
 session-start, the handover file (`.aramid/handover.json`, verified with
 the machine key `~/.aramid/handover.key`; capped at 1 MiB) -- no scans, no
-network, no subprocesses beyond a single `git rev-parse` for repo
-detection. Heavy imports stay inside functions so the non-matching paths
-stay cheap.
+network. Git: one `rev-parse` to find the repo, and more only when an open
+drain finding names a commit or a handover is pending. Heavy imports stay
+inside functions so the non-matching paths stay cheap.
 """
 from pathlib import Path
 
@@ -354,33 +354,37 @@ def _posture_context(repo: Path) -> str:
     cfg = config_mod.load_config(repo)
     ledger = Ledger(repo / ".aramid" / "ledger.db")
     try:
-        state = ledger.open_findings()
-        # The block's fixed lines (`_FIXED`) lead it, ahead of any handover:
-        # `_session_context` prints them, and these are the ledger's lines.
-        lines = [
-            "aramid: " + status_mod._open_counts_line(state),
-            "aramid: " + status_mod._new_since_baseline_line(ledger, state),
-            # Round 336: by id, not only as a count, before anyone merges --
-            # and no message: it is model-written (finding 2a595860).
-            *("aramid: " + ln for ln in status_mod._unmerged_drain_lines(
-                repo, ledger, state, status_mod.SESSION_UNMERGED, messages=False)),
-        ]
-        streaks = status_mod._skip_streak_lines(ledger)
-        if streaks:
-            lines.append("aramid: per-tool skip streaks:")
-            lines.extend("aramid:   " + s.strip() for s in streaks)
-        lines.extend("aramid: " + b.strip()
-                     for b in status_mod._bake_lines(cfg, state))
+        # One read of the event log for everything below: the helpers used
+        # to read all of it eight times between them (0.95 s of a 2 s
+        # budget in a repo with 15,896 events, measured 2026-12-18).
+        with ledger.read_once():
+            state = ledger.open_findings()
+            # The block's fixed lines (`_FIXED`) lead it, ahead of any handover:
+            # `_session_context` prints them, and these are the ledger's lines.
+            lines = [
+                "aramid: " + status_mod._open_counts_line(state),
+                "aramid: " + status_mod._new_since_baseline_line(ledger, state),
+                # Round 336: by id, not only as a count, before anyone merges --
+                # and no message: it is model-written (finding 2a595860).
+                *("aramid: " + ln for ln in status_mod._unmerged_drain_lines(
+                    repo, ledger, state, status_mod.SESSION_UNMERGED, messages=False)),
+            ]
+            streaks = status_mod._skip_streak_lines(ledger)
+            if streaks:
+                lines.append("aramid: per-tool skip streaks:")
+                lines.extend("aramid:   " + s.strip() for s in streaks)
+            lines.extend("aramid: " + b.strip()
+                         for b in status_mod._bake_lines(cfg, state))
 
-        from datetime import datetime, timezone
+            from datetime import datetime, timezone
 
-        from aramid import fleet
-        lines.extend("aramid: " + line for line in fleet.delivery_lines(
-            repo, surface="session-start", now=datetime.now(timezone.utc).isoformat()))
+            from aramid import fleet
+            lines.extend("aramid: " + line for line in fleet.delivery_lines(
+                repo, surface="session-start", now=datetime.now(timezone.utc).isoformat()))
 
-        lines.append(
-            'aramid: commands: aramid check --staged | aramid ledger filter'
-            ' --status open | aramid override <id> --reason "..."')
-        return "\n".join(lines) + "\n"
+            lines.append(
+                'aramid: commands: aramid check --staged | aramid ledger filter'
+                ' --status open | aramid override <id> --reason "..."')
+            return "\n".join(lines) + "\n"
     finally:
         ledger.close()

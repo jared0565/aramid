@@ -42,6 +42,17 @@ def _events(root, kind):
         led.close()
 
 
+def _the_one_event_within(root, kind, seconds):
+    """The single `kind` event in `root`'s ledger, waited for up to `seconds`."""
+    end = time.monotonic() + seconds
+    found = _events(root, kind)
+    while not found and time.monotonic() < end:
+        time.sleep(0.05)
+        found = _events(root, kind)
+    assert len(found) == 1, f"{len(found)} {kind.value} event(s) in {root.name} after {seconds} s"
+    return found[0]
+
+
 def _dog(tmp_path, deadline_s, now, **kw):
     lock = tmp_path / "drain.lock"
     lock.write_text(json.dumps({"pid": os.getpid(), "started_at": time.time(),
@@ -127,7 +138,14 @@ def test_a_hung_ledger_in_one_repo_does_not_cost_another_its_deferral(tmp_path):
     now["t"] = 7.0
     try:
         assert exited.wait(10), "a stuck ledger held the exit"
-        [ev] = _events(r3, EventType.QUEUE_ITEM_DEFERRED)
+        # r3's own write is given 0.3 s here, to keep the test quick. On a
+        # busy machine it can outlast that (CI, 2026-12-18: the exit came
+        # before the row), and its thread is left to finish. What this test
+        # pins is that r2's hang did not stop r3's write from being made, so
+        # it waits for the row. That rows are there AT the exit is pinned,
+        # under the default bound, by
+        # `test_the_deadline_defers_every_item_the_drain_never_reached`.
+        ev = _the_one_event_within(r3, EventType.QUEUE_ITEM_DEFERRED, 10)
         assert ev.finding_id == "item-3"
     finally:
         never.set()
