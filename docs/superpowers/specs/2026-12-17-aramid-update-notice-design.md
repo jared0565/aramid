@@ -282,8 +282,11 @@ returned are close reproductions, not the raw text. Pages:
 | `!` lines | Whether hooks or permission rules apply: not documented. |
 | MCP | A server can be reconnected from `/mcp`. |
 
-**The first step of the build proves every row it relies on in a real session
-(section 12). Each has a stated fallback.**
+**The first step of the build ran the rows it relies on in real sessions on
+2026-12-19. The results, the gates the later plans read, and the points where
+the harness differs from this table (`dontAsk` among them) are in
+`2026-12-17-aramid-update-notice-proofs.md`. Each row still has its stated
+fallback.**
 
 ## 9. Design
 
