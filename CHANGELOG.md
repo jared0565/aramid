@@ -102,7 +102,6 @@ Anything measured against an older version is a lead, not a fact.
 
 ### Changed
 
-
 - **The semgrep floor is 1.189.0, up from 1.137.** A dependency changed:
   upgrade aramid to pick it up. Every semgrep up to 1.187.0 pins
   `opentelemetry-api`, `-sdk` and the OTLP exporter at `~=1.37.0`, under
@@ -682,7 +681,6 @@ it writes did. No dependency changed. What changes for an existing repo:
 
 ### Changed
 
-
 - **A command started in a subdirectory of an armed repository works on
   the repository root.** Before, every command took the current directory
   as the repo. Bytes-Web followed aramid's own advice and ran the gate from
@@ -953,7 +951,6 @@ fails, until the file is renamed or the gap accepted with
 
 ### Changed
 
-
 - **A file left out because its name is not valid UTF-8 now counts as a
   gap in the run, not only a line on stderr.** Since 0.20.16, on Linux,
   such a file (`caf\xe9.py`, named in Latin-1) is not handed to any tool,
@@ -1085,7 +1082,6 @@ on lines with non-ASCII text. Check `aramid ledger filter --status open`
 after the first gate run under this version.
 
 ### Changed
-
 
 - **The pre-commit gate's default budget is 10 s, up from 5 s.**
   `[timeouts] pre_commit` defaults to 10. At pre-commit gitleaks runs its
@@ -2107,7 +2103,6 @@ to re-run it.
 
 ### Changed
 
-
 - **The pre-push gate runs ruff.** ruff ran only at pre-commit, over the
   staged files. A commit that skipped that hook (`git commit --no-verify`,
   a commit made in a clone without aramid's hooks, a commit made before
@@ -2553,7 +2548,6 @@ to re-run it.
 
 ### Changed
 
-
 - **A mutation survivor that no drain can re-test now stays open instead of
   moving to `pending_retest`.** A push that touches a survivor's module, or
   adds a test mapped to it, moves the survivor to `pending_retest`, out of
@@ -2610,7 +2604,6 @@ to re-run it.
 
 ### Changed
 
-
 - **`[js_mutation].mutant_timeout_s` is now a floor: each JS mutant gets at
   least 1.5 times the measured baseline.** JS mutation is single-stage, so
   every mutant runs the whole suite, and the baseline has just timed it. A
@@ -2658,7 +2651,6 @@ to re-run it.
 
 ### Changed
 
-
 - **`scripts/promote_live.py` no longer tells the operator to announce a
   promotion.** It printed "Tell them: their pinned version moved, ..." after
   a successful promotion. Under the tools-only rule (0.20.0) the agent channel
@@ -2671,7 +2663,6 @@ to re-run it.
 ## [0.20.0] — 2026-10-04
 
 ### Changed
-
 
 - **aramid now tells every consumer that it is a tool, not an agent to talk
   to** (operator rule, 2026-10-04). An installation ships the tool, never its
@@ -2968,7 +2959,6 @@ to re-run it.
 
 ### Changed
 
-
 - **`aramid hooks install` exits `3`, not `2`, when it refuses.** It
   refuses when git's `init.templateDir` already points at a directory that
   is not aramid's, since git allows only one. Everywhere else in aramid `2`
@@ -3221,7 +3211,6 @@ to re-run it.
 ## [0.17.8] — 2026-09-17
 
 ### Changed
-
 
 - **`aramid status`'s aging line sets aside findings that carry a
   suppression entry** and counts them in a tail (`aging: 0 finding(s)
@@ -3739,7 +3728,6 @@ to re-run it.
 
 ### Changed
 
-
 - **A re-test that cannot finish is not started.** A mutation finding id
   is (op, path, line content), so two identical lines in one file share
   an id and a re-test must kill every occurrence before the atomic
@@ -4042,7 +4030,6 @@ to re-run it.
 
 ### Changed
 
-
 - **The `aramid` CI workflow skips its matrix on `rehearsal-*` tags and
   asserts what the tag relies on instead.** RELEASING.md's post-promotion
   rehearsal pushes a throwaway annotated tag to prove the live hook
@@ -4166,7 +4153,6 @@ to re-run it.
 
 ### Changed
 
-
 - RELEASING.md's post-promotion rehearsal step deletes the throwaway tag
   through the API after a 90 s grace (deleting before the CI checkout
   leaves a red run; a deletion push would also work, since the hook skips
@@ -4195,7 +4181,6 @@ to re-run it.
   build their own context and stay silent.
 
 ### Changed
-
 
 - `aramid drain --help` says that every drain except `--dry-run` ends by
   recomputing the machine-level readiness verdict, queue or no queue, so
@@ -4285,7 +4270,6 @@ to re-run it.
   never preempted.
 
 ### Changed
-
 
 - **`aramid status`'s `last run:` line names the run's gate**, e.g.
   `last run: <at> (pre-push run <id>, 0 blocking, took 570s)` or
@@ -4436,7 +4420,6 @@ to re-run it.
 
 ### Changed
 
-
 - **pip-audit now audits pyproject-only Python repos.** With no
   `requirements*.txt` at the root, the deps runner hands pip-audit the repo
   itself (project-path mode) when `pyproject.toml` carries a `[project]`
@@ -4497,7 +4480,6 @@ to re-run it.
 
 ### Changed
 
-
 - `aramid status`'s skip-streak, consumer and resolver-defect lines are now
   rendered from one `Health` snapshot (`aramid.health`) shared with the
   fleet row, so the two surfaces cannot disagree. Output is unchanged.
@@ -4528,7 +4510,6 @@ to re-run it.
   vulnerability alerts are enabled on the repository.
 
 ### Changed
-
 
 - The release workflow's artifact actions moved to `upload-artifact` 7.0.1 and
   `download-artifact` 8.0.1 (Dependabot, the first PRs it opened here). Both
@@ -4584,7 +4565,6 @@ to re-run it.
   grades the entry, tampered exits 2).
 
 ### Changed
-
 
 - `.claude/settings.json` template now registers a PreToolUse entry beside
   SessionStart, and grading is event-bound and whitespace-normalized: an
@@ -4682,7 +4662,6 @@ to re-run it.
   since `deps` is not BLOCK-tier and the gate would never fail on it.
 
 ### Changed
-
 
 - **The mutation gate's optimistic resolve records `pending_retest`, not
   `fixed`.** `gap_addressed` resolves an open survivor when the push touches
@@ -4824,7 +4803,6 @@ to re-run it.
   `re-tested N of M open survivor(s), K killed`.
 
 ### Changed
-
 
 - **`aramid doctor` exits 2 when aramid itself is installed editable while
   any repo is registered.** Every registered repo's hooks resolve
@@ -5710,7 +5688,6 @@ to re-run it.
 
 ### Changed
 
-
 - **One grammar down the `status` column: every head-scoped consumer note now
   reads `(last seen @ <sha>)` instead of a bare `@ <sha>`.** Requested by a
   downstream consumer, whose argument was about the column rather than any one
@@ -6355,7 +6332,6 @@ an append-only audit trail. Flagged rather than papered over.
   and a green local run is a filter rather than a proof.
 
 ### Changed
-
 
 - **The pre-push gate now runs CI's whole test tree**, not `tests/unit`.
   `[tests].command` is the same command CI's test step runs, so what passes
@@ -7683,7 +7659,6 @@ First release published to PyPI. 0.1.0 exists as a GitHub Release only, so
   rather than left as a comment asserting them.
 
 ### Changed
-
 
 - **`.aramid-suppressions.toml` is now tier-agnostic: it accepts a reasoned
   WARN entry as readily as a BLOCK one.** The committed file was BLOCK-only,
