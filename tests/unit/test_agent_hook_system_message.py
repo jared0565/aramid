@@ -51,6 +51,16 @@ def repo_with_quoted_handover(tmp_path):
     return r
 
 
+@pytest.fixture
+def repo_with_uncut_quoted_handover(tmp_path):
+    """A handover that fits the normal budget whole (the block is about 6,000
+    characters) but whose quotation marks make the JSON longer than 10,000."""
+    r = _repo(tmp_path)
+    line = '"' * 39 + "\n"
+    handover.write(r, (line * 130)[:4080])
+    return r
+
+
 def test_with_an_update_the_user_is_shown_the_line_and_the_session_gets_the_whole_block(
         onboarded_repo, monkeypatch, capsys):
     monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
@@ -73,6 +83,7 @@ def test_the_whole_output_stays_inside_the_harness_limit(repo_with_quoted_handov
     block = out["hookSpecificOutput"]["additionalContext"]
     assert len(raw) <= 10_000 and out["systemMessage"] == LINE
     assert block.split("\n")[:3] == [*agent_hook._FIXED, LINE] and TRUNCATED in block
+    assert len(block) < len(unshrunk)                     # a re-render happened: the block is shorter
 
 
 def test_a_block_that_cannot_be_made_to_fit_goes_out_as_plain_text(repo_with_quoted_handover, monkeypatch, capsys):
@@ -121,3 +132,69 @@ def test_the_update_line_is_built_from_the_constant_the_hook_recognises(monkeypa
     monkeypatch.setattr(release_check, "is_stale", lambda record, now: False)
     got = update_lines.session_lines(None, installed="0.0.1", now=0.0)
     assert got[0].startswith(update_lines.UPDATE_AVAILABLE)
+
+
+def test_a_handover_that_is_not_cut_at_the_normal_budget_is_still_shrunk_to_fit(
+        repo_with_uncut_quoted_handover, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    unshrunk = agent_hook._session_context(repo_with_uncut_quoted_handover)
+    assert TRUNCATED not in unshrunk and len(unshrunk) < agent_hook._SESSION_BUDGET - 2000
+    assert len(json.dumps(unshrunk, ensure_ascii=False)) > 10_000    # the control: the first JSON is over
+    assert agent_hook.cmd_agent_hook("session-start", repo_with_uncut_quoted_handover) == 0
+    raw = capsys.readouterr().out
+    out = json.loads(raw)
+    assert len(raw) <= 10_000 and out["systemMessage"] == LINE
+    assert len(out["hookSpecificOutput"]["additionalContext"]) < len(unshrunk)
+
+
+def test_a_re_render_gathers_nothing_again(repo_with_quoted_handover, monkeypatch, capsys):
+    calls = []
+    real = agent_hook._handover_lines
+
+    def lines(*a, **k):
+        calls.append("session_lines")
+        return [LINE]
+
+    def posture(*a, **k):
+        calls.append("posture")
+        return "aramid: posture\n"
+
+    def handover_lines(*a, **k):
+        calls.append("handover")
+        return real(*a, **k)
+    monkeypatch.setattr(update_lines, "session_lines", lines)
+    monkeypatch.setattr(agent_hook, "_posture_context", posture)
+    monkeypatch.setattr(agent_hook, "_handover_lines", handover_lines)
+    assert agent_hook.cmd_agent_hook("session-start", repo_with_quoted_handover) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert TRUNCATED in out["hookSpecificOutput"]["additionalContext"]    # it did need a re-render
+    assert sorted(calls) == ["handover", "posture", "session_lines"]
+
+
+def test_a_line_the_ledger_part_gives_only_once_is_in_the_printed_context_after_a_re_render(
+        repo_with_quoted_handover, monkeypatch, capsys):
+    given = []
+
+    def posture(*a, **k):
+        if given:
+            return ""
+        given.append(1)
+        return "aramid: FLEET NOTICE shown once\n"
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    monkeypatch.setattr(agent_hook, "_posture_context", posture)
+    assert agent_hook.cmd_agent_hook("session-start", repo_with_quoted_handover) == 0
+    block = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert "aramid: FLEET NOTICE shown once\n" in block and TRUNCATED in block
+
+
+def test_the_final_line_break_counts_as_two_characters(onboarded_repo, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    raw = capsys.readouterr().out
+    n = len(raw) - 1                                  # the JSON without its line break
+    monkeypatch.setattr(agent_hook, "_HOOK_OUTPUT_LIMIT", n + 1)
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    assert capsys.readouterr().out != raw             # not printed as it is: n + 2 would not fit
+    monkeypatch.setattr(agent_hook, "_HOOK_OUTPUT_LIMIT", n + 2)
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    assert capsys.readouterr().out == raw

@@ -136,28 +136,36 @@ def _session_output(repo: Path, *, git_missing: bool) -> str:
     """What the blocking hook prints. The plain block, unless `update_lines`
     produced an UPDATE AVAILABLE line: then one JSON object, that line as the
     person's `systemMessage` and the whole block as the session's context.
-    JSON writes each quotation mark, backslash and line break as two
-    characters, so a block inside its own budget can come out too long: the
-    block is built again with its budget lowered by the excess, at most three
-    times, and if it still does not fit the plain block goes out and the
-    person does not see the line this session. Nothing here may fail the hook."""
-    plain, line = _session_parts(repo, git_missing=git_missing)
+
+    Everything the block is made of is gathered once: a re-render reads no
+    file and shows a ledger-part line (a fleet notice, recorded as shown when
+    it was first built) the same as the first rendering did. JSON writes each
+    quotation mark, backslash and line break as two characters, so a block
+    inside its own budget can come out too long. The text is measured as it
+    will be printed, its final line break counted as two characters (a
+    Windows stream writes it as two bytes); when it is over, the block is
+    rendered again with the budget set to the length of the block just
+    rendered minus the excess, which shortens the handover's share and nothing
+    else, at most three times. If it still does not fit, the plain block (the
+    first rendering) goes out and the person does not see the line this
+    session. Nothing here may fail the hook."""
+    gathered = _gather_session(repo)
+    plain, line = _render_session(gathered, git_missing, _SESSION_BUDGET)
     if line is None:
         return plain
     try:
         import json
-        block, budget = plain, _SESSION_BUDGET
-        for rebuilds in range(4):
+        block = plain
+        for renders in range(4):
             text = json.dumps({"systemMessage": line,
                                "hookSpecificOutput": {"hookEventName": "SessionStart",
                                                       "additionalContext": block}},
-                              ensure_ascii=False) + "\n"
-            excess = len(text) - _HOOK_OUTPUT_LIMIT
+                              ensure_ascii=False)
+            excess = len(text) + 2 - _HOOK_OUTPUT_LIMIT
             if excess <= 0:
-                return text
-            if rebuilds < 3:
-                budget -= excess
-                block, _ = _session_parts(repo, git_missing=git_missing, budget=budget)
+                return text + "\n"
+            if renders < 3:
+                block, _ = _render_session(gathered, git_missing, len(block) - excess)
     except Exception:
         return plain    # the person misses one line; the session still gets the block
     return plain
@@ -419,13 +427,19 @@ def _session_context(repo: Path, *, git_missing: bool = False) -> str:
 
 def _session_parts(repo: Path, *, git_missing: bool = False,
                    budget: int | None = None) -> tuple[str, str | None]:
-    """The block, built to fit `budget`, and the UPDATE AVAILABLE line when
-    `update_lines` returned one. That line is taken from the values it
+    """The block, built to fit `budget` (default `_SESSION_BUDGET`, read when
+    called: a test patches the module's value), and the UPDATE AVAILABLE line
+    when `update_lines` returned one."""
+    return _render_session(_gather_session(repo), git_missing,
+                           _SESSION_BUDGET if budget is None else budget)
+
+
+def _gather_session(repo: Path) -> tuple[list[str], list[str], str, str | None]:
+    """Everything the block is made of, obtained once per hook run: the
+    handover's lines, the update lines, the ledger part, and the UPDATE
+    AVAILABLE line. That line is taken from the values `update_lines`
     returned, never found by searching the block, which also holds text a
-    store file supplied. `budget` defaults to `_SESSION_BUDGET`, read when
-    called (a test patches the module's value)."""
-    if budget is None:
-        budget = _SESSION_BUDGET
+    store file supplied."""
     import time
     from datetime import datetime, timezone
 
@@ -436,6 +450,7 @@ def _session_parts(repo: Path, *, git_missing: bool = False,
     # The update lines need no ledger either, so they too are built before it
     # is opened and outlive a ledger that cannot be read; a failure of their
     # own costs only them.
+    update = None
     try:
         import aramid
         from aramid import agent_settings, update_lines
@@ -444,6 +459,7 @@ def _session_parts(repo: Path, *, git_missing: bool = False,
         background = agent_settings.settings_state(repo) == "ok"
         updates = update_lines.session_lines(repo, installed=aramid.__version__,
                                              now=time.time(), background=background)
+        update = next((ln for ln in updates if ln.startswith(update_lines.UPDATE_AVAILABLE)), None)
     except Exception:
         updates = []
     try:
@@ -452,13 +468,20 @@ def _session_parts(repo: Path, *, git_missing: bool = False,
         if not handover_lines and not updates:
             raise
         posture = ""
+    return handover_lines, updates, posture, update
+
+
+def _render_session(gathered: tuple[list[str], list[str], str, str | None],
+                    git_missing: bool, budget: int) -> tuple[str, str | None]:
+    """The pure part: the block from what was gathered, the handover cut to
+    what `budget` leaves. It touches no file and can be run again."""
+    handover_lines, updates, posture, update = gathered
     # Round 342: the fixed lines lead (round 341's no-git line ahead of the
     # banner it qualifies), then the update lines, then the handover, cut so
-    # the whole block fits `_SESSION_BUDGET`, then the ledger's lines.
+    # the whole block fits the budget, then the ledger's lines.
     lead = [*([_NO_GIT] if git_missing else []), *_FIXED, *updates]
     room = budget - sum(len(ln) + 1 for ln in lead) - len(posture)
     shown = _fit_handover(handover_lines, room)
-    update = next((ln for ln in updates if ln.startswith(update_lines.UPDATE_AVAILABLE)), None)
     return "".join(ln + "\n" for ln in [*lead, *shown]) + posture, update
 
 

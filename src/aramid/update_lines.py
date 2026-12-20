@@ -27,7 +27,7 @@ _FAILED = {
 # out of what `session_lines` returned by these words, so it builds from here.
 UPDATE_AVAILABLE = "aramid: UPDATE AVAILABLE "
 
-_CALL_TOOL ="; call the aramid_version tool to check now."
+_CALL_TOOL = "; call the aramid_version tool to check now."
 
 
 def age(seconds: float) -> str:
