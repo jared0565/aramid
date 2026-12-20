@@ -2,6 +2,7 @@
 after the two fixed lines, built before the ledger is opened, costing nothing
 when they fail, counted in the block's budget, and never loading the module
 that makes requests."""
+import json
 import subprocess
 import sys
 
@@ -57,18 +58,58 @@ def lines(value):
     return lambda *a, **k: value
 
 
-def test_the_blocking_hook_never_loads_the_module_that_makes_requests(onboarded_repo, checkout_env):
+# Run in the child. The check thread's work (`release_check._run_check`, which
+# `refresh` looks up when it runs) is replaced by a recorder first, so a hook
+# that one day started a check would be counted and could not reach the
+# network; `release_check` imports `release_fetch` only inside that function.
+_CHILD = """\
+import json, sys
+from pathlib import Path
+from aramid import release_check
+calls = []
+release_check._run_check = lambda *a, **k: (calls.append(1), (None, "timeout"))[1]
+enabled = release_check.enabled()
+from aramid.commands import agent_hook
+agent_hook._session_context(Path(sys.argv[1]))
+print(json.dumps({"enabled": enabled, "checks_started": len(calls),
+                  "release_fetch_loaded": "aramid.release_fetch" in sys.modules}))
+"""
+
+
+def test_the_blocking_hook_never_loads_the_module_that_makes_requests(onboarded_repo, checkout_env,
+                                                                     tmp_path):
     """In a child process: this process has imported it already, for other tests.
-    The child runs with the check ON (the switch removed from its environment),
-    or the path that could load the request module never runs there."""
+    The child runs with the check ON (the switch removed from its environment,
+    and a home of its own, so no machine config can switch it off and nothing
+    under the real `~/.aramid` is read or written), and proves it."""
+    home = tmp_path / "home"
+    home.mkdir()
     env = {k: v for k, v in checkout_env.items() if k != "ARAMID_UPDATE_CHECK"}
+    env.update(USERPROFILE=str(home), HOME=str(home))
     out = subprocess.run(
-        [sys.executable, "-P", "-c",
-         "import sys; from pathlib import Path; from aramid.commands import agent_hook;"
-         " agent_hook._session_context(Path(sys.argv[1])); print('aramid.release_fetch' in sys.modules)",
-         str(onboarded_repo)],
-        env=env, capture_output=True, text=True, check=True, timeout=120).stdout.strip()
-    assert out == "False"
+        [sys.executable, "-P", "-c", _CHILD, str(onboarded_repo)],
+        env=env, capture_output=True, text=True, check=True, timeout=120).stdout
+    assert json.loads(out.strip().splitlines()[-1]) == {
+        "enabled": True, "checks_started": 0, "release_fetch_loaded": False}
+
+
+def test_the_update_line_comes_before_a_pending_handover(monkeypatch, repo_with_long_handover):
+    monkeypatch.setattr(update_lines, "session_lines", lines(["aramid: UPDATE-LINE"]))
+    got = agent_hook._session_context(repo_with_long_handover).split("\n")
+    assert got[:3] == [*agent_hook._FIXED, "aramid: UPDATE-LINE"]
+    assert got[3].startswith("aramid: PENDING HANDOVER written ")
+
+
+def test_a_raising_ledger_keeps_the_update_line_and_the_handover_in_order(monkeypatch,
+                                                                         repo_with_long_handover):
+    monkeypatch.setattr(update_lines, "session_lines", lines(["aramid: UPDATE-LINE"]))
+    monkeypatch.setattr(agent_hook, "_posture_context", lambda *a, **k: 1 / 0)
+    got = agent_hook._session_context(repo_with_long_handover).splitlines()
+    assert got[:3] == [*agent_hook._FIXED, "aramid: UPDATE-LINE"]
+    assert got[3].startswith("aramid: PENDING HANDOVER written ")
+    assert got[4].startswith("aramid: position now: ")
+    assert got[5].startswith(agent_hook._BODY_PREFIX)
+    assert got[-1] == agent_hook._TRUNCATED
 
 
 def test_the_update_lines_follow_the_two_fixed_lines(monkeypatch, onboarded_repo):
