@@ -1,4 +1,4 @@
-"""mcp_tools -- the eleven MCP tools over the CLI internals (spec §7).
+"""mcp_tools -- the twelve MCP tools over the CLI internals (spec §7).
 
 Tools call the SAME functions the CLI commands use -- no subprocess
 self-reinvocation, one code path to test, and suppression over MCP
@@ -21,9 +21,17 @@ Recording gate runs stay with the git hooks and the CLI.
 """
 import contextlib
 import io
+import json
 from pathlib import Path
 
+import aramid
+from aramid import install
 from aramid.mcp_errors import InvalidParams as _InvalidParams
+
+# What was installed when this server started: worked out once, here. A later
+# call that finds no metadata, where there was some, is looking at an update
+# in progress.
+_INSTALLED_AT_START = install.installed_version()
 
 
 _NOT_ONBOARDED = (
@@ -200,6 +208,60 @@ def _handover_done(repo, args):
     return _run(cmd_handover, "done", repo)
 
 
+_BEING_UPDATED = "aramid is being updated; call this tool again in a minute"
+_RECONNECT = "reconnect this server from /mcp, or restart the session"
+
+
+def _version_answer(running, installed, next_step) -> dict:
+    return _text_result(json.dumps({
+        "running": running, "installed": installed, "newest": None, "checked": "skipped",
+        "checked_age_s": None, "check_problem": None, "files_behind": [],
+        "next_step": next_step}), is_error=False)
+
+
+def _version(root, args):
+    """Not @_onboarded: that imports gitutil before the handler runs, and the two
+    early answers below must come before ANY further aramid module is imported.
+    If the install has moved on, this server holds the old code and a module it
+    imported now would be the new one."""
+    running = aramid.__version__
+    on_disk = install.installed_version()
+    if on_disk is None and _INSTALLED_AT_START is not None:
+        return _version_answer(running, None, _BEING_UPDATED)
+    installed = running if on_disk is None else on_disk
+    if installed != running:
+        return _version_answer(running, installed, _RECONNECT)
+    from aramid import gitutil, release_check, repo_files
+    repo = gitutil.armed_root(Path.cwd())
+    files = repo_files.behind(repo) if repo is not None else []
+    now = release_check.clock()
+    switched_on = release_check.enabled()
+    if switched_on:
+        record = release_check.refresh(min_interval_s=release_check.DEMAND_INTERVAL_S, now=now)
+    else:
+        record = release_check.read_record()
+    if not switched_on:
+        checked = "off"
+    elif record is not None and record.attempted_at == now:
+        checked = "now" if record.checked_at == now else "failed"
+    else:
+        checked = "record" if record is not None and record.checked_at is not None else "never"
+    newest = release_check.available(installed, record)
+    if newest is not None:
+        next_step = "ask the operator"
+    elif files:
+        next_step = "ask the operator before re-running `aramid init`"
+    else:
+        next_step = "nothing to do"
+    age = None
+    if record is not None and record.checked_at is not None:
+        age = max(0, int(now - record.checked_at))
+    return _text_result(json.dumps({
+        "running": running, "installed": installed, "newest": newest, "checked": checked,
+        "checked_age_s": age, "check_problem": None if record is None else record.problem,
+        "files_behind": files, "next_step": next_step}), is_error=False)
+
+
 _ID_REASON_SCHEMA = {
     "type": "object",
     "properties": {
@@ -336,5 +398,14 @@ TOOLS: dict[str, dict] = {
         "description": "Mark the pending handover consumed (archived, never deleted).",
         "inputSchema": {"type": "object", "properties": {}},
         "handler": _handover_done,
+    },
+    "aramid_version": {
+        "description": (
+            "Which aramid version this server is running, which is installed,"
+            " whether a newer release exists (checked now), whether this repo's"
+            " aramid files differ from what the installed tool writes, and the"
+            " one next step. Installs nothing; it may refresh the release record."),
+        "inputSchema": {"type": "object", "properties": {}},
+        "handler": _version,
     },
 }
