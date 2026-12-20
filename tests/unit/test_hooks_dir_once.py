@@ -1,7 +1,6 @@
 """`hooks.hooks_dir_once`: inside the block `hooks_dir` asks git once per root;
 outside it, every time. Git questions are counted with fakes that record a
 call and return a fixed answer."""
-from pathlib import Path
 
 import pytest
 
