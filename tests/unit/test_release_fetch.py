@@ -41,7 +41,9 @@ def use(monkeypatch, answer, seen=None):
 @pytest.mark.parametrize("url", [
     "http://pypi.org/pypi/aramid/json", "https://example.com/pypi/aramid/json",
     "https://pypi.org.example.com/x", "https://user@pypi.org/pypi/aramid/json",
-    "https://pypi.org:8443/pypi/aramid/json", "file:///etc/passwd", "ftp://pypi.org/x", ""])
+    "https://pypi.org:8443/pypi/aramid/json", "file:///etc/passwd", "ftp://pypi.org/x", "",
+    # characters urlsplit drops but the request keeps; an unclosed bracket
+    "https://pypi.\norg/x", "https://pyp\ti.org/x", "https://pypi\n\t.org/x", "https://[pypi.org/x"])
 def test_only_https_to_the_two_hosts_is_ever_opened(monkeypatch, url):
     seen = []
     use(monkeypatch, Answer(200, b"{}"), seen)

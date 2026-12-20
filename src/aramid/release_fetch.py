@@ -10,7 +10,6 @@ import http.client
 import json
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 ALLOWED_HOSTS = ("pypi.org", "api.github.com")
@@ -43,14 +42,11 @@ def _open(request, timeout):
     return _opener().open(request, timeout=timeout)
 
 
-def _allowed(url: str) -> bool:
-    # The netloc must be exactly a host: that rules out a user name, a port
-    # and a longer host that merely starts with one.
-    try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError:
-        return False
-    return parts.scheme == "https" and parts.netloc in ALLOWED_HOSTS
+def _allowed(request) -> bool:
+    # Checked on the request that is opened, not on a second parse of the text:
+    # `.host` keeps a user name, a port and any control character, so an exact
+    # match against the two hosts rules every one of them out.
+    return request.type == "https" and request.host in ALLOWED_HOSTS
 
 
 def _read_body(answer, deadline: float) -> bytes | None:
@@ -78,12 +74,17 @@ def fetch_json(url: str, *, deadline: float) -> tuple[int, object | None]:
     status and has no value. This is a courtesy that stops a slow body early;
     it does not bound a check (one blocking step is outside it).
     """
-    if not _allowed(url) or _monotonic() >= deadline:
+    if _monotonic() >= deadline:
         return 0, None
-    # S310 justification: the scheme and host were checked just above --
-    # https, and exactly one of ALLOWED_HOSTS -- and redirects are refused,
-    # so no URL taken from the network is ever opened.
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
+    try:
+        # S310 justification: the request is opened only if its own scheme is
+        # https and its own host is exactly one of ALLOWED_HOSTS (checked below),
+        # and redirects are refused, so no URL taken from the network is opened.
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
+    except ValueError:
+        return 0, None
+    if not _allowed(request):
+        return 0, None
     try:
         answer = _open(request, TIMEOUT_S)
     except urllib.error.HTTPError as exc:
