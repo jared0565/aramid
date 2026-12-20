@@ -59,6 +59,13 @@ def test_at_exactly_the_interval_it_asks_again(on):
     assert seen
 
 
+def test_a_second_call_with_the_same_now_fetches_nothing(on):
+    release_check.refresh(min_interval_s=3600, now=1000.0, fetch=fetcher(table()))
+    seen = []
+    release_check.refresh(min_interval_s=3600, now=1000.0, fetch=fetcher(table(), seen))
+    assert seen == []
+
+
 def test_a_check_that_does_not_come_back_is_given_up(on, monkeypatch):
     release_check.refresh(min_interval_s=0, now=1000.0, fetch=fetcher(table()))
     monkeypatch.setattr(release_check, "CHECK_BUDGET_S", 0.05)
@@ -152,6 +159,8 @@ def test_with_no_fetch_given_it_uses_the_real_one_with_a_deadline(on, monkeypatc
     (None, "[deps]\n", True),                           # the key is not there: on
     (None, "update = 5\n", False),                      # `update` is there and is not a table: off, and no crash
     (None, "not toml [", False),                        # a config file that cannot be read: off
+    (" 0", None, False), ("0 ", None, False), (" off\t", None, False),   # cmd's `set X=0 & ...` leaves "0 "
+    ("   ", None, True),                                  # only white space is no variable
 ])
 def test_the_switch(monkeypatch, env, config_text, want):
     if env is None:
@@ -189,9 +198,32 @@ def test_a_record_that_is_not_exactly_right_reads_as_no_record(change):
     assert release_check.read_record() is None
 
 
-@pytest.mark.parametrize("raw", [b"not json", b"[]", b"", b"\xff\xfe", b" " * 5000 + json.dumps(GOOD).encode()])
+@pytest.mark.parametrize("raw", [b"not json", b"[]", b"", b"\xff\xfe", b" " * 5000 + json.dumps(GOOD).encode(),
+                                 b"[" * 1000 + b"]" * 1000])
 def test_a_file_that_is_not_a_record_reads_as_no_record(raw):
     put(raw)
+    assert release_check.read_record() is None
+
+
+def test_a_parser_that_runs_out_of_depth_reads_as_no_record(monkeypatch):
+    put(json.dumps(GOOD).encode())              # CPython 3.11 raises RecursionError on deep nesting
+
+    def deep(_text):
+        raise RecursionError
+    monkeypatch.setattr(release_check.json, "loads", deep)
+    assert release_check.read_record() is None
+
+
+def test_a_record_of_time_zero_reads_back():
+    put(json.dumps({**GOOD, "checked_at": 0, "attempted_at": 0}).encode())
+    assert release_check.read_record() == release_check.Record((0, 21, 10), 0.0, 0.0, None)
+
+
+def test_the_size_limit_is_exactly_4096_bytes():
+    body = json.dumps(GOOD).encode()
+    put(body + b" " * (4096 - len(body)))
+    assert release_check.read_record() is not None
+    put(body + b" " * (4097 - len(body)))
     assert release_check.read_record() is None
 
 
@@ -212,7 +244,7 @@ def test_no_record_or_nothing_known_offers_nothing():
 
 
 @pytest.mark.parametrize("checked_at, now, want", [
-    (1000.0, 1000.0 + 21600, False), (1000.0, 1000.0 + 21601, True), (9999.0, 1000.0, True), (None, 1000.0, True)])
+    (1000.0, 1000.0 + 21600, False), (1000.0, 1000.0, False), (1000.0, 1000.0 + 21601, True), (9999.0, 1000.0, True), (None, 1000.0, True)])
 def test_a_record_goes_stale_after_six_hours_or_when_it_is_from_the_future(checked_at, now, want):
     assert release_check.is_stale(release_check.Record(None, checked_at, 1000.0, None), now) is want
 

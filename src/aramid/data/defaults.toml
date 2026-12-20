@@ -265,8 +265,9 @@ cargo_audit_warnings = false
 pre_push_match_ci = false
 
 [update]
-# Once an hour at most, the scheduled drain and the `aramid_version` tool ask
-# PyPI and GitHub (about aramid's own releases, nothing else) whether a newer
-# release exists. A gate never does. Read from ~/.aramid/config.toml alone; the
-# environment variable ARAMID_UPDATE_CHECK=0 also switches it off.
+# The scheduled drain asks PyPI and GitHub (about aramid's own releases,
+# nothing else) whether a newer release exists, at most once an hour; a check
+# asked for through the `aramid_version` tool, at most once a minute. A gate
+# never does. Read from ~/.aramid/config.toml alone; the environment variable
+# ARAMID_UPDATE_CHECK=0 also switches it off.
 check = true

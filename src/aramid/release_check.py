@@ -144,7 +144,7 @@ def enabled() -> bool:
     machine's own config file decides the rest, and a file it cannot read is
     off."""
     try:
-        if os.environ.get(ENV_SWITCH, "").lower() in _OFF_VALUES:
+        if os.environ.get(ENV_SWITCH, "").strip().lower() in _OFF_VALUES:
             return False
         path = config._user_config_path()
         if not path.exists():
@@ -200,7 +200,7 @@ def read_record() -> Record | None:
         if newest is not None and checked_at is None:
             return None                   # nothing says when it was learned
         return Record(newest, checked_at, attempted_at, problem)
-    except (OSError, ValueError, OverflowError):
+    except (OSError, ValueError, OverflowError, RecursionError):
         return None
 
 
