@@ -35,3 +35,7 @@ def test_it_is_a_known_key_whose_type_is_a_count():
 
 def test_every_machine_only_key_is_a_known_key():
     assert set(config_keys.MACHINE_ONLY) <= set(config_keys.known_keys())
+
+
+def test_the_release_check_switch_is_machine_only():
+    assert ("update", "check") in config_keys.MACHINE_ONLY

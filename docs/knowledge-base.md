@@ -386,6 +386,12 @@ The dependency BLOCK threshold is not here: it is `block_severity` in `block_rul
 
 Both apply to semgrep's own run and to its inline pass (`semgrep-inline`).
 
+### `[update]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `check` | bool | `true` | Whether aramid asks PyPI and GitHub, about its own releases and nothing else, if a newer release exists (the scheduled drain and the `aramid_version` tool; a gate never does). Read from `~/.aramid/config.toml` alone (machine-only: a repo's `aramid.toml` setting it is named and ignored). Present and not literally `true` is off, and so is an unreadable config file. The environment variable `ARAMID_UPDATE_CHECK` set to `0`, `off`, `false` or `no` switches it off too, and can never switch it on. The last answer is kept in `release.json` in the machine store. |
+
 ### Key naming collisions (same name, different meaning)
 
 - **`max_items_per_drain`**: `[drain]` = `10` (total items per drain run) vs. `[llm]` = `3` (LLM reviews per drain).

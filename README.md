@@ -48,6 +48,14 @@ The vendored OWASP semgrep ruleset ships inside the wheel; `aramid update-rules`
 its pinned source and install path (refreshing it is a re-vendor + rebuild, offline by
 design — not a runtime fetch).
 
+**Network.** A gate (`aramid check`, the git hooks) never touches the network.
+The only requests aramid makes of its own accord are the release check: the
+scheduled drain and the `aramid_version` tool ask PyPI and GitHub, about
+aramid's own releases and nothing else, whether a newer release exists. To
+switch it off, set `check = false` under `[update]` in `~/.aramid/config.toml`,
+or set the environment variable `ARAMID_UPDATE_CHECK=0` (it can only switch the
+check off).
+
 ## Quickstart
 
 ```bash

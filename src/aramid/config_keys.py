@@ -67,6 +67,7 @@ RETIRED: dict[tuple[str, ...], str] = {
 # machine. Path -> why, for the warning (machine_only_problems).
 MACHINE_ONLY: dict[tuple[str, ...], str] = {
     ("drain", "cpu_cores"): "it caps every drain on this machine",
+    ("update", "check"): "it switches the release check for every repo on this machine",
 }
 
 # The longest one provider call may be given. Past some such number the OS

@@ -115,6 +115,8 @@ KNOWN = {
     "triage.carry_window_days": "number",
     "triage.extra_security_paths": "list",
     "triage.min_score": "number",
+    "update": "table",
+    "update.check": "boolean",
 }
 LADDER = {"tier": "string", "provider": "string", "model": "string",
           "effort": "string", "min_score": "number"}

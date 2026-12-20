@@ -263,3 +263,10 @@ cargo_audit_warnings = false
 # `aramid rebaseline`, and re-run `aramid init` -- the shim is generated, so
 # the setting only takes effect when it is regenerated.
 pre_push_match_ci = false
+
+[update]
+# Once an hour at most, the scheduled drain and the `aramid_version` tool ask
+# PyPI and GitHub (about aramid's own releases, nothing else) whether a newer
+# release exists. A gate never does. Read from ~/.aramid/config.toml alone; the
+# environment variable ARAMID_UPDATE_CHECK=0 also switches it off.
+check = true
