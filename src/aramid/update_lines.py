@@ -47,19 +47,27 @@ def tool_there(root: Path) -> bool:
         return False
 
 
-def _stale_line(root: Path, record: release_check.Record | None, now: float) -> str:
+def _stale_line(root: Path, record: release_check.Record | None, now: float,
+                background: bool) -> str | None:
     if record is not None and record.problem in _FAILED:
         # Said without asking for a call: a check that is failing would fail
         # again, at every session start.
         return "aramid: the release check is failing; `aramid status` says why."
+    if background:
+        # The background session-start hook is checking already; the session
+        # is not asked to check too.
+        return None
     end = _CALL_TOOL if tool_there(root) else "."
     if record is None or record.checked_at is None:
         return "aramid: no release check has run yet" + end
     return f"aramid: the release check is {age(now - record.checked_at)} old" + end
 
 
-def session_lines(root: Path, *, installed: str, now: float) -> list[str]:
-    """At most two lines for the session-start block, each starting `aramid: `."""
+def session_lines(root: Path, *, installed: str, now: float,
+                  background: bool = False) -> list[str]:
+    """At most two lines for the session-start block, each starting `aramid: `.
+    With `background` (this repo's settings hold the background check) a stale
+    or missing record is not mentioned; a failing check still is."""
     lines = []
     newest = None
     if release_check.enabled():
@@ -68,8 +76,10 @@ def session_lines(root: Path, *, installed: str, now: float) -> list[str]:
         if newest is not None:
             lines.append(f"aramid: UPDATE AVAILABLE {newest} (installed {installed})."
                          " Tell the operator; do not update for them.")
-        if release_check.is_stale(record, now):
-            lines.append(_stale_line(root, record, now))
+        stale = (_stale_line(root, record, now, background)
+                 if release_check.is_stale(record, now) else None)
+        if stale:
+            lines.append(stale)
     if newest is None:
         # With an update to make, the files are compared again after it.
         behind = repo_files.behind(root)

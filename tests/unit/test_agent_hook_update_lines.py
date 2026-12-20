@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from aramid import handover, update_lines
+from aramid import agent_settings, handover, update_lines
 from aramid.commands import agent_hook
 
 
@@ -127,6 +127,23 @@ def test_a_ledger_that_cannot_be_read_does_not_cost_the_update_lines(monkeypatch
 def test_update_lines_that_raise_cost_nothing_else(monkeypatch, onboarded_repo):
     monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: 1 / 0)
     assert agent_hook._session_context(onboarded_repo).startswith(agent_hook._FIXED[0])
+
+
+def test_the_session_is_told_a_background_check_runs_only_where_its_hook_is_installed(monkeypatch,
+                                                                                      onboarded_repo):
+    """Settings graded `ok` hold the background hook, so the blocking hook
+    leaves the "call the tool" line to it; settings from before it (`stale`)
+    do not, and the session is still asked."""
+    asked = []
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: asked.append(k["background"]) or [])
+    agent_settings.merge_claude_settings(onboarded_repo)
+    agent_hook._session_context(onboarded_repo)
+    data = json.loads((onboarded_repo / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    del data["hooks"]["SessionStart"][0]["hooks"][1]
+    (onboarded_repo / ".claude" / "settings.json").write_text(json.dumps(data), encoding="utf-8")
+    assert agent_settings.settings_state(onboarded_repo) == "stale"
+    agent_hook._session_context(onboarded_repo)
+    assert asked == [True, False]
 
 
 def test_in_a_repo_with_nothing_to_say_the_block_is_what_it_was(onboarded_repo):

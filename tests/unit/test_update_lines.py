@@ -73,6 +73,15 @@ def test_no_record_says_so(on, nothing_behind, tmp_path):
         "aramid: no release check has run yet; call the aramid_version tool to check now."]
 
 
+def test_with_the_background_check_installed_the_session_is_not_asked_to_call_the_tool(on, nothing_behind, tmp_path):
+    assert update_lines.session_lines(tmp_path, installed="0.21.9", now=NOW, background=True) == []
+    write_record("0.21.9", NOW - 7 * 3600)
+    assert update_lines.session_lines(tmp_path, installed="0.21.9", now=NOW, background=True) == []
+    write_record(None, None, attempted_at=NOW - 60, problem="pypi-unreadable")
+    assert update_lines.session_lines(tmp_path, installed="0.21.9", now=NOW, background=True) == [
+        "aramid: the release check is failing; `aramid status` says why."]
+
+
 def test_a_record_with_no_answer_and_no_failure_reads_as_no_check(on, nothing_behind, tmp_path):
     """Only a planted or hand-edited file has no answer and no failure: the
     check has not told us anything, so the session hears what it hears with no

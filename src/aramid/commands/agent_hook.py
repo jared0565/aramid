@@ -51,7 +51,13 @@ sitting in another command's arguments can match (`echo git commit
 quoted never does (`echo "git commit --no-verify"` is one token, not a
 `git` invocation at all).
 
-Budget: < 2 s, no scans, no network. Reads the local ledger and the config;
+`release-check` is the one event that may ask the network. It is registered
+as a background (`"async": true`) SessionStart hook beside the blocking one:
+it runs the release check (at most once an hour, given up after 15 s, never
+when switched off) and prints, as hookSpecificOutput.additionalContext, only
+the update lines that the record did not already give the blocking hook.
+
+Budget (session-start and pre-tool-use): < 2 s, no scans, no network. Reads the local ledger and the config;
 session-start also reads the handover file (`.aramid/handover.json`, under
 1 MiB, verified with `~/.aramid/handover.key`) and the release record, reads
 the fleet store and records in it which notices it showed, and compares this
@@ -68,6 +74,8 @@ def cmd_agent_hook(event: str, root: Path | None = None) -> int:
             return _session_start(root)
         if event == "pre-tool-use":
             return _pre_tool_use(root)
+        if event == "release-check":
+            return _release_check(root)
         return 0
     except Exception:
         return 0
@@ -116,6 +124,50 @@ def _session_start(root: Path | None) -> int:
         return 0
     _emit(_session_context(repo, git_missing=gitutil.git_not_found()))
     return 0
+
+
+# A background hook's process is nobody's to end: if it hangs somewhere the
+# check's own 15-second limit does not reach (the store, git), this ends it.
+RELEASE_CHECK_LIMIT_S = 30
+
+
+def _release_check(root: Path | None) -> int:
+    """The background SessionStart hook (`"async": true`): look for a release,
+    and hand the session any update line that the blocking hook, which only
+    reads the record, could not have had. Prints nothing when there is none.
+
+    The timer that ends the process is cancelled on every way out: left
+    armed, it would end whatever process called this 30 seconds later with
+    exit code 0 (a test run included, which would then look like a pass)."""
+    import json
+    import os
+    import threading
+    import time
+    timer = threading.Timer(RELEASE_CHECK_LIMIT_S, os._exit, (0,))
+    timer.daemon = True
+    timer.start()
+    try:
+        from aramid import gitutil
+        repo = gitutil.armed_root(root)
+        if repo is None:
+            return 0
+        import aramid
+        from aramid import release_check, update_lines
+
+        def lines() -> list[str]:
+            return update_lines.session_lines(repo, installed=aramid.__version__,
+                                              now=time.time(), background=True)
+
+        before = lines()
+        release_check.refresh(min_interval_s=release_check.AUTO_INTERVAL_S, now=time.time())
+        new = [ln for ln in lines() if ln not in before]
+        if new:
+            _emit(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": "\n".join(new)}}) + "\n")
+        return 0
+    finally:
+        timer.cancel()
 
 
 # Round 341: a repo found without git (`gitutil.armed_root`) says so, once,
@@ -337,9 +389,12 @@ def _session_context(repo: Path, *, git_missing: bool = False) -> str:
     # own costs only them.
     try:
         import aramid
-        from aramid import update_lines
+        from aramid import agent_settings, update_lines
+        # Settings graded `ok` hold the background check, which is asking
+        # already; then the session is not asked to call the tool.
+        background = agent_settings.settings_state(repo) == "ok"
         updates = update_lines.session_lines(repo, installed=aramid.__version__,
-                                             now=time.time())
+                                             now=time.time(), background=background)
     except Exception:
         updates = []
     try:

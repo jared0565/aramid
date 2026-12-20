@@ -37,7 +37,10 @@ def test_created_when_absent(tmp_path):
     assert data == {"hooks": {
         "SessionStart": [
             {"hooks": [{"type": "command",
-                        "command": agent_settings.SESSION_START_COMMAND}]}],
+                        "command": agent_settings.SESSION_START_COMMAND},
+                       {"type": "command",
+                        "command": agent_settings.RELEASE_CHECK_COMMAND,
+                        "async": True}]}],
         "PreToolUse": [
             {"matcher": "Bash|PowerShell",
              "hooks": [{"type": "command",
@@ -80,7 +83,8 @@ def test_tampered_own_entry_is_rewritten(tmp_path):
     cmds = [h["command"]
             for e in _read(tmp_path)["hooks"]["SessionStart"]
             for h in e["hooks"]]
-    assert cmds == [agent_settings.SESSION_START_COMMAND]
+    assert cmds == [agent_settings.SESSION_START_COMMAND,
+                    agent_settings.RELEASE_CHECK_COMMAND]
 
 
 def test_unparseable_is_never_written(tmp_path):
@@ -202,7 +206,12 @@ def test_agent_interpreter_lines_no_python_on_path(monkeypatch):
 def test_template_covers_both_events():
     assert set(agent_settings.TEMPLATE_COMMANDS) == {"SessionStart", "PreToolUse"}
     assert agent_settings.TEMPLATE_COMMANDS["SessionStart"] == (
-        agent_settings.SESSION_START_COMMAND,)
+        agent_settings.SESSION_START_COMMAND,
+        agent_settings.RELEASE_CHECK_COMMAND)
+    assert (agent_settings.RELEASE_CHECK_COMMAND
+            == "python -P -m aramid agent-hook release-check")
+    assert agent_settings.TEMPLATE_HOOK_EXTRAS == {
+        agent_settings.RELEASE_CHECK_COMMAND: {"async": True}}
     assert agent_settings.TEMPLATE_COMMANDS["PreToolUse"] == (
         agent_settings.PRE_TOOL_USE_COMMAND,)
     assert (agent_settings.PRE_TOOL_USE_COMMAND
@@ -217,7 +226,10 @@ def test_merge_writes_both_events(tmp_path):
                       .read_text(encoding="utf-8"))
     assert data["hooks"]["SessionStart"] == [
         {"hooks": [{"type": "command",
-                    "command": agent_settings.SESSION_START_COMMAND}]}]
+                    "command": agent_settings.SESSION_START_COMMAND},
+                   {"type": "command",
+                    "command": agent_settings.RELEASE_CHECK_COMMAND,
+                    "async": True}]}]
     assert data["hooks"]["PreToolUse"] == [
         {"matcher": "Bash|PowerShell",
          "hooks": [{"type": "command",
@@ -264,7 +276,10 @@ def test_respaced_owned_command_still_owned_and_ok(tmp_path):
     _write(tmp_path, {"hooks": {
         "SessionStart": [{"hooks": [{
             "type": "command",
-            "command": "python  -P  -m aramid   agent-hook session-start"}]}],
+            "command": "python  -P  -m aramid   agent-hook session-start"}, {
+            "type": "command",
+            "command": "python -P -m aramid  agent-hook   release-check",
+            "async": True}]}],
         "PreToolUse": [{"matcher": "Bash|PowerShell",
                         "hooks": [{
             "type": "command",
@@ -376,6 +391,58 @@ def test_merge_leaves_untouched_foreign_array_alone(tmp_path):
     assert agent_settings.merge_claude_settings(tmp_path) == "updated"
     data = _read(tmp_path)
     assert data["hooks"]["Stop"] == []
+
+
+def test_the_session_start_entry_carries_the_background_check(tmp_path):
+    agent_settings.merge_claude_settings(tmp_path)
+    assert _read(tmp_path)["hooks"]["SessionStart"][0]["hooks"] == [
+        {"type": "command", "command": agent_settings.SESSION_START_COMMAND},
+        {"type": "command", "command": agent_settings.RELEASE_CHECK_COMMAND, "async": True}]
+    assert agent_settings.settings_state(tmp_path) == "ok"
+
+
+def test_settings_from_before_the_background_check_are_stale_and_a_merge_repairs_them(tmp_path):
+    agent_settings.merge_claude_settings(tmp_path)
+    data = _read(tmp_path)
+    del data["hooks"]["SessionStart"][0]["hooks"][1]            # what an aramid from before this task wrote
+    _write(tmp_path, data)
+    assert agent_settings.settings_state(tmp_path) == "stale"
+    agent_settings.merge_claude_settings(tmp_path)
+    assert agent_settings.settings_state(tmp_path) == "ok"
+
+
+def test_the_background_check_made_blocking_by_hand_is_tampering(tmp_path):
+    agent_settings.merge_claude_settings(tmp_path)
+    data = _read(tmp_path)
+    del data["hooks"]["SessionStart"][0]["hooks"][1]["async"]
+    _write(tmp_path, data)
+    assert agent_settings.settings_state(tmp_path) == "tampered"
+
+
+def test_the_background_check_switched_to_false_by_hand_is_tampering(tmp_path):
+    """Added beside the brief's tests: the key is still there, its value is
+    not the template's."""
+    agent_settings.merge_claude_settings(tmp_path)
+    data = _read(tmp_path)
+    data["hooks"]["SessionStart"][0]["hooks"][1]["async"] = False
+    _write(tmp_path, data)
+    assert agent_settings.settings_state(tmp_path) == "tampered"
+
+
+def test_the_blocking_hook_made_background_by_hand_is_tampering(tmp_path):
+    agent_settings.merge_claude_settings(tmp_path)
+    data = _read(tmp_path)
+    data["hooks"]["SessionStart"][0]["hooks"][0]["async"] = True
+    _write(tmp_path, data)
+    assert agent_settings.settings_state(tmp_path) == "tampered"
+
+
+def test_a_respaced_background_command_still_finds_its_extras(tmp_path):
+    agent_settings.merge_claude_settings(tmp_path)
+    data = _read(tmp_path)
+    data["hooks"]["SessionStart"][0]["hooks"][1]["command"] = agent_settings.RELEASE_CHECK_COMMAND.replace(" ", "  ")
+    _write(tmp_path, data)
+    assert agent_settings.settings_state(tmp_path) == "ok"
 
 
 @pytest.mark.real_interpreter_probe

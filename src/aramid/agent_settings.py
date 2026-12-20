@@ -31,6 +31,7 @@ SETTINGS_REL = Path(".claude") / "settings.json"
 _OWNED_MARK = "aramid agent-hook"
 
 SESSION_START_COMMAND = "python -P -m aramid agent-hook session-start"
+RELEASE_CHECK_COMMAND = "python -P -m aramid agent-hook release-check"
 PRE_TOOL_USE_COMMAND = "python -P -m aramid agent-hook pre-tool-use"
 
 # Matcher for PreToolUse entries (SessionStart entries carry none). Pinned
@@ -42,15 +43,25 @@ PRE_TOOL_USE_MATCHER = "Bash|PowerShell"
 # actually sits in, never against a flat union (an armed rejector must not
 # read "ok" because a DIFFERENT event's entry still matches).
 TEMPLATE_COMMANDS: dict[str, tuple[str, ...]] = {
-    "SessionStart": (SESSION_START_COMMAND,),
+    "SessionStart": (SESSION_START_COMMAND, RELEASE_CHECK_COMMAND),
     "PreToolUse": (PRE_TOOL_USE_COMMAND,),
 }
 
+# command -> the keys the template writes into that command's hook beside
+# "type" and "command", with their values. The release check runs in the
+# background ("async"), so a slow network never holds up a session's start;
+# the session-start hook stays blocking, so its block (the gate banner
+# first) is in the session's context before the first prompt. Looked up on
+# whitespace-normalized text, like the commands.
+TEMPLATE_HOOK_EXTRAS: dict[str, dict] = {RELEASE_CHECK_COMMAND: {"async": True}}
+
 # event -> commands an OLDER template wrote under that event. An owned
 # command matching only these grades "stale" (advisory: re-run init); one
-# matching neither set grades "tampered". Empty: both current commands
-# have never changed, and the session-start command deliberately stays
-# current when new events ship (sub-2 "After the last task").
+# matching neither set grades "tampered". Empty: no current command has
+# ever changed, and the session-start command deliberately stays current
+# when new events ship (sub-2 "After the last task"). Settings written
+# before the release check was added hold a subset of today's commands,
+# which already grades "stale".
 KNOWN_PRIOR_COMMANDS: dict[str, tuple[str, ...]] = {}
 
 
@@ -63,11 +74,18 @@ def _norm(cmd: str) -> str:
     return " ".join(cmd.split())
 
 
+def _hook_extras(command) -> dict:
+    """The keys beyond "type" and "command" the template writes for this
+    command's hook: none for a command it has no extras for."""
+    by_norm = {_norm(c): extras for c, extras in TEMPLATE_HOOK_EXTRAS.items()}
+    return by_norm.get(_norm(str(command)), {})
+
+
 def _template_entry(event: str) -> dict:
     entry: dict = {}
     if event == "PreToolUse":
         entry["matcher"] = PRE_TOOL_USE_MATCHER
-    entry["hooks"] = [{"type": "command", "command": c}
+    entry["hooks"] = [{"type": "command", "command": c, **_hook_extras(c)}
                       for c in TEMPLATE_COMMANDS[event]]
     return entry
 
@@ -139,24 +157,30 @@ def _matcher_ok(entry: dict, event: str) -> bool:
 # a `"type": "disabled"` hook never fires at all -- both keep aramid's
 # marker and its exact command text while defeating the rejector, so they
 # must grade independently of command/matcher comparison, not fall through
-# it.
+# it. A hook's allowed keys are these plus exactly its command's
+# TEMPLATE_HOOK_EXTRAS, with the template's values: the release check made
+# blocking by hand, or the session-start hook sent to the background, is the
+# same class of edit.
 _ALLOWED_ENTRY_KEYS = {"matcher", "hooks"}
 _ALLOWED_HOOK_KEYS = {"type", "command"}
 
 
 def _shape_ok(entry: dict) -> bool:
     """Whether an owned entry's own shape -- entry-level keys, hook-level
-    keys, and each hook's `type` -- is exactly what the template writes.
-    Command text and matcher are graded elsewhere; this catches the class
-    of edit that leaves both alone and changes how the entry behaves
-    instead (an added `timeout`, an added `env`, a `type` that isn't
-    "command")."""
+    keys and their template values, and each hook's `type` -- is exactly
+    what the template writes. Command text and matcher are graded
+    elsewhere; this catches the class of edit that leaves both alone and
+    changes how the entry behaves instead (an added `timeout`, an added
+    `env`, an `async` added or removed, a `type` that isn't "command")."""
     if not set(entry.keys()) <= _ALLOWED_ENTRY_KEYS:
         return False
     for h in entry.get("hooks", []):
         if not isinstance(h, dict):
             return False
-        if set(h.keys()) != _ALLOWED_HOOK_KEYS:
+        extras = _hook_extras(h.get("command", ""))
+        if set(h.keys()) != _ALLOWED_HOOK_KEYS | set(extras):
+            return False
+        if any(h[k] != v for k, v in extras.items()):
             return False
         if h.get("type") != "command":
             return False
