@@ -13,67 +13,76 @@ to publish a tag that disagrees with it.
 ## [Unreleased]
 
 ### Added
-
-- **aramid tells a session, and you, when a newer release exists.** It
-  installs nothing: you update as before (`pip install --upgrade aramid`, then
-  `aramid init` in each repo). A new session in an onboarded repo gets one line
-  when a verified newer release exists: `aramid: UPDATE AVAILABLE <version>
-  (installed <version>). Tell the operator; do not update for them.` When
-  that line appears, the hook also prints its output as JSON so that Claude
-  Code shows the line to you directly (as a `systemMessage`); in every other
-  case the session-start output is exactly what it was. Two further lines can
-  follow. When the record of the check is old or missing, the session is told
-  so and, where the repo's `.mcp.json` gives it aramid's tools, asked to call
-  `aramid_version` (it is not asked in a repo that has the background hook
-  below, which is checking already). When the last attempts failed, it is told
-  once that the check is failing and that `aramid status` says why, and is not
+- **aramid tells a session, and you, when a newer release exists.** It installs
+  nothing: you update as before, the way you installed it (for a pip install,
+  `pip install --upgrade aramid`), then `aramid init` in each repo. A new
+  session in an onboarded repo gets one line when a verified newer release
+  exists: `aramid: UPDATE AVAILABLE <version> (installed <version>). Tell the
+  operator; do not update for them.` When that line appears, the hook also
+  prints its output as JSON so that Claude Code shows the line to you directly
+  (as a `systemMessage`); in every other case the output stays plain text, as
+  before, and in a repo with nothing to say it is exactly what it was. Two
+  further lines can follow. When the record of the check is old or missing, the
+  session is told so and, where the repo's `.mcp.json` gives it aramid's tools,
+  asked to call `aramid_version` (it is not asked in a repo that has the
+  background hook below, which is checking already). When the record is old
+  (more than 6 hours) or missing and the last attempt failed, it is told in one
+  line that the check is failing and that `aramid status` says why, and is not
   asked to call anything.
-- **`aramid status` has an `update:` line**: the newest release and how long ago
-  it was checked, `not checked yet`, that the check is switched off, that the
-  build is not offered an update (a dev build), or why the last attempt failed
-  (could not read PyPI, PyPI listed no releases, could not read GitHub, took too
-  long). Two more lines say when a newer release on PyPI is held back because
-  GitHub's record of it does not match, or has no matching GitHub release yet.
-  `status` reads the record and never asks the network.
+- **`aramid status` has an `update:` line**: the newest release, or `none newer
+  than` your version, and how long ago it was checked, `not checked yet`, that
+  the check is switched off, that the build is not offered an update (a dev
+  build), or why the last attempt failed (could not read PyPI, PyPI listed no
+  releases, could not read GitHub, took too long). Two more lines say when a
+  newer release on PyPI is held back because GitHub's record of it does not
+  match, or has no matching GitHub release yet. `status` reads the record and
+  never asks the network.
 - **A `files:` line, and a session line, when this repo's aramid files differ
   from what the installed aramid writes** (the `CLAUDE.md` and `AGENTS.md`
   blocks, the agent hooks, the MCP entry, the git hook shims, `ARAMID.md`; only
-  files that exist and are out of date, not missing ones, which `aramid doctor`
-  reports). The session line asks the agent to ask you before re-running
-  `aramid init`; while an update is available, that line waits.
+  files that are simply out of date; a file that is missing, damaged or altered
+  by hand is `aramid doctor`'s to report). The session line asks the agent to
+  ask you before re-running `aramid init`; while an update is available, the
+  session line waits, but `aramid status` still shows the `files:` line.
 - **The twelfth MCP tool, `aramid_version`**: the version this server is
   running, the version installed, the newest release, whether this repo's
-  aramid files differ, and one next step (`nothing to do`, `ask the operator`,
-  `ask the operator before re-running aramid init`, or to reconnect the
-  server after an upgrade). It asks the network, at most once a minute. It
-  installs nothing.
+  aramid files differ, when and how the release was last checked, why a check
+  failed, and one next step (`nothing to do`, `ask the operator`, `ask the
+  operator before re-running aramid init`, to reconnect the server after an
+  upgrade, or to call the tool again in a minute while aramid is being replaced
+  on disk). It asks the network at most once a minute, and not at all when the
+  check is switched off or when the running server and the installed aramid
+  have different versions (it then says only what to do next). It installs
+  nothing.
 - **A background `SessionStart` hook** (`aramid agent-hook release-check`,
   registered with `"async": true`) checks for a release as a session opens, at
-  most once an hour, shared with the scheduled drain, and prints a line only
-  if there is news. Existing repos get it after their next `aramid init`.
+  most once an hour, shared with the scheduled drain, and prints a line only if
+  there is news. Existing repos get it after their next `aramid init`.
 
 ### Changed
 
 - **A repo that this release has refreshed reads as `tampered` to an older
-  aramid.** The settings check now requires an extra key on aramid's own hook
-  entry (`async`) to match the template in type and value, and an older aramid
-  does not know the second hook. `aramid status` there says `hooks tampered`
-  and `aramid doctor` exits 2. Machines that share a repo should upgrade
-  aramid together before they re-run `aramid init`.
+  aramid.** An older aramid does not know the second hook or its `async` key.
+  `aramid status` there says `hooks tampered` and `aramid doctor` exits 2.
+  Machines that share a repo should upgrade aramid together before they re-run
+  `aramid init`. A repo an older aramid wrote reads as `stale` to this release,
+  and `aramid init` repairs it.
+- **An extra key on aramid's own hook entry is graded strictly.** It must match
+  the template in type and value, or the entry grades `tampered`.
 - **aramid now contacts the network on its own for one purpose.** The check
-  asks `pypi.org` and `api.github.com`, about aramid's own releases and
-  nothing else, over https, following no redirects, through the machine's
-  proxy settings. A release is offered only when PyPI and aramid's GitHub
-  release agree on the wheel's digest. Three things run it: the scheduled
-  drain (at most once an hour), the `aramid_version` tool, and the background
-  hook above. The record is only as fresh as the last of them to run, so a
-  machine with no scheduled drain learns of a release when the tool is called
-  or a session opens in a repo that has the hook. A gate (`aramid check`, the
-  git hooks), `aramid status` and the blocking session-start hook still make no
-  network request. The check is on by default. To switch it off, set
-  `check = false` under `[update]` in `~/.aramid/config.toml`, or set
-  `ARAMID_UPDATE_CHECK=0` (also `off`, `false`, `no`). Both can only switch it
-  off; a repository's own `aramid.toml` cannot switch it either way.
+  asks `pypi.org` and `api.github.com`, about aramid's own releases and nothing
+  else, over https, following no redirects, through the machine's proxy
+  settings. A release is offered only when PyPI and aramid's GitHub release
+  agree on the wheel's digest. Three things run it: the scheduled drain (at
+  most once an hour), the `aramid_version` tool, and the background hook above.
+  The record is only as fresh as the last of them to run, so a machine with no
+  scheduled drain learns of a release when the tool is called or a session
+  opens in a repo that has the hook. A gate (`aramid check`, the git hooks),
+  `aramid status` and the blocking session-start hook still make no network
+  request. The check is on by default. To switch it off, set `check = false`
+  under `[update]` in `~/.aramid/config.toml`, or set `ARAMID_UPDATE_CHECK=0`
+  (also `off`, `false`, `no`). Both can only switch it off; a repository's own
+  `aramid.toml` cannot switch it either way.
 
 ### Fixed
 
@@ -92,6 +101,7 @@ Nothing `aramid init` writes changed, so there is nothing to re-run.
 Anything measured against an older version is a lead, not a fact.
 
 ### Changed
+
 
 - **The semgrep floor is 1.189.0, up from 1.137.** A dependency changed:
   upgrade aramid to pick it up. Every semgrep up to 1.187.0 pins
@@ -672,6 +682,7 @@ it writes did. No dependency changed. What changes for an existing repo:
 
 ### Changed
 
+
 - **A command started in a subdirectory of an armed repository works on
   the repository root.** Before, every command took the current directory
   as the repo. Bytes-Web followed aramid's own advice and ran the gate from
@@ -942,6 +953,7 @@ fails, until the file is renamed or the gap accepted with
 
 ### Changed
 
+
 - **A file left out because its name is not valid UTF-8 now counts as a
   gap in the run, not only a line on stderr.** Since 0.20.16, on Linux,
   such a file (`caf\xe9.py`, named in Latin-1) is not handed to any tool,
@@ -1073,6 +1085,7 @@ on lines with non-ASCII text. Check `aramid ledger filter --status open`
 after the first gate run under this version.
 
 ### Changed
+
 
 - **The pre-commit gate's default budget is 10 s, up from 5 s.**
   `[timeouts] pre_commit` defaults to 10. At pre-commit gitleaks runs its
@@ -2094,6 +2107,7 @@ to re-run it.
 
 ### Changed
 
+
 - **The pre-push gate runs ruff.** ruff ran only at pre-commit, over the
   staged files. A commit that skipped that hook (`git commit --no-verify`,
   a commit made in a clone without aramid's hooks, a commit made before
@@ -2539,6 +2553,7 @@ to re-run it.
 
 ### Changed
 
+
 - **A mutation survivor that no drain can re-test now stays open instead of
   moving to `pending_retest`.** A push that touches a survivor's module, or
   adds a test mapped to it, moves the survivor to `pending_retest`, out of
@@ -2595,6 +2610,7 @@ to re-run it.
 
 ### Changed
 
+
 - **`[js_mutation].mutant_timeout_s` is now a floor: each JS mutant gets at
   least 1.5 times the measured baseline.** JS mutation is single-stage, so
   every mutant runs the whole suite, and the baseline has just timed it. A
@@ -2642,6 +2658,7 @@ to re-run it.
 
 ### Changed
 
+
 - **`scripts/promote_live.py` no longer tells the operator to announce a
   promotion.** It printed "Tell them: their pinned version moved, ..." after
   a successful promotion. Under the tools-only rule (0.20.0) the agent channel
@@ -2654,6 +2671,7 @@ to re-run it.
 ## [0.20.0] — 2026-10-04
 
 ### Changed
+
 
 - **aramid now tells every consumer that it is a tool, not an agent to talk
   to** (operator rule, 2026-10-04). An installation ships the tool, never its
@@ -2950,6 +2968,7 @@ to re-run it.
 
 ### Changed
 
+
 - **`aramid hooks install` exits `3`, not `2`, when it refuses.** It
   refuses when git's `init.templateDir` already points at a directory that
   is not aramid's, since git allows only one. Everywhere else in aramid `2`
@@ -3202,6 +3221,7 @@ to re-run it.
 ## [0.17.8] — 2026-09-17
 
 ### Changed
+
 
 - **`aramid status`'s aging line sets aside findings that carry a
   suppression entry** and counts them in a tail (`aging: 0 finding(s)
@@ -3719,6 +3739,7 @@ to re-run it.
 
 ### Changed
 
+
 - **A re-test that cannot finish is not started.** A mutation finding id
   is (op, path, line content), so two identical lines in one file share
   an id and a re-test must kill every occurrence before the atomic
@@ -4021,6 +4042,7 @@ to re-run it.
 
 ### Changed
 
+
 - **The `aramid` CI workflow skips its matrix on `rehearsal-*` tags and
   asserts what the tag relies on instead.** RELEASING.md's post-promotion
   rehearsal pushes a throwaway annotated tag to prove the live hook
@@ -4144,6 +4166,7 @@ to re-run it.
 
 ### Changed
 
+
 - RELEASING.md's post-promotion rehearsal step deletes the throwaway tag
   through the API after a 90 s grace (deleting before the CI checkout
   leaves a red run; a deletion push would also work, since the hook skips
@@ -4172,6 +4195,7 @@ to re-run it.
   build their own context and stay silent.
 
 ### Changed
+
 
 - `aramid drain --help` says that every drain except `--dry-run` ends by
   recomputing the machine-level readiness verdict, queue or no queue, so
@@ -4261,6 +4285,7 @@ to re-run it.
   never preempted.
 
 ### Changed
+
 
 - **`aramid status`'s `last run:` line names the run's gate**, e.g.
   `last run: <at> (pre-push run <id>, 0 blocking, took 570s)` or
@@ -4411,6 +4436,7 @@ to re-run it.
 
 ### Changed
 
+
 - **pip-audit now audits pyproject-only Python repos.** With no
   `requirements*.txt` at the root, the deps runner hands pip-audit the repo
   itself (project-path mode) when `pyproject.toml` carries a `[project]`
@@ -4471,6 +4497,7 @@ to re-run it.
 
 ### Changed
 
+
 - `aramid status`'s skip-streak, consumer and resolver-defect lines are now
   rendered from one `Health` snapshot (`aramid.health`) shared with the
   fleet row, so the two surfaces cannot disagree. Output is unchanged.
@@ -4501,6 +4528,7 @@ to re-run it.
   vulnerability alerts are enabled on the repository.
 
 ### Changed
+
 
 - The release workflow's artifact actions moved to `upload-artifact` 7.0.1 and
   `download-artifact` 8.0.1 (Dependabot, the first PRs it opened here). Both
@@ -4556,6 +4584,7 @@ to re-run it.
   grades the entry, tampered exits 2).
 
 ### Changed
+
 
 - `.claude/settings.json` template now registers a PreToolUse entry beside
   SessionStart, and grading is event-bound and whitespace-normalized: an
@@ -4653,6 +4682,7 @@ to re-run it.
   since `deps` is not BLOCK-tier and the gate would never fail on it.
 
 ### Changed
+
 
 - **The mutation gate's optimistic resolve records `pending_retest`, not
   `fixed`.** `gap_addressed` resolves an open survivor when the push touches
@@ -4794,6 +4824,7 @@ to re-run it.
   `re-tested N of M open survivor(s), K killed`.
 
 ### Changed
+
 
 - **`aramid doctor` exits 2 when aramid itself is installed editable while
   any repo is registered.** Every registered repo's hooks resolve
@@ -5679,6 +5710,7 @@ to re-run it.
 
 ### Changed
 
+
 - **One grammar down the `status` column: every head-scoped consumer note now
   reads `(last seen @ <sha>)` instead of a bare `@ <sha>`.** Requested by a
   downstream consumer, whose argument was about the column rather than any one
@@ -6323,6 +6355,7 @@ an append-only audit trail. Flagged rather than papered over.
   and a green local run is a filter rather than a proof.
 
 ### Changed
+
 
 - **The pre-push gate now runs CI's whole test tree**, not `tests/unit`.
   `[tests].command` is the same command CI's test step runs, so what passes
@@ -7650,6 +7683,7 @@ First release published to PyPI. 0.1.0 exists as a GitHub Release only, so
   rather than left as a comment asserting them.
 
 ### Changed
+
 
 - **`.aramid-suppressions.toml` is now tier-agnostic: it accepts a reasoned
   WARN entry as readily as a BLOCK one.** The committed file was BLOCK-only,
