@@ -175,16 +175,48 @@ def render_aramid_md_notice(root: Path) -> str:
     return "\n".join(lines)
 
 
-def _write_aramid_md(root: Path, stack: set[str], pkg_mgr: str | None) -> None:
-    path = root / "ARAMID.md"
+def aramid_md_text(root: Path, stack: set[str], pkg_mgr: str | None) -> str:
+    """Exactly the text `_write_aramid_md` writes: regeneration stays wholesale
+    (hand-edits to an aramid-owned file are still discarded, as the docstring at
+    the top of this module promises); only the recorded onboarding date
+    survives it."""
     rendered = _render_aramid_md(stack, pkg_mgr)
-    # Regeneration stays wholesale (hand-edits to an aramid-owned file are
-    # still discarded, as the docstring at the top of this module promises);
-    # only the recorded onboarding date survives it.
-    previous = _existing_onboarded(path)
+    previous = _existing_onboarded(root / "ARAMID.md")
     if previous is not None:
         rendered = _ONBOARDED_RE.sub(f"- **Onboarded:** {previous}", rendered)
-    path.write_text(rendered, encoding="utf-8")
+    return rendered
+
+
+def _write_aramid_md(root: Path, stack: set[str], pkg_mgr: str | None) -> None:
+    (root / "ARAMID.md").write_text(aramid_md_text(root, stack, pkg_mgr), encoding="utf-8")
+
+
+def _recorded_header(text: str, label: str) -> str | None:
+    m = re.search(rf"^- \*\*{re.escape(label)}:\*\* (.+)$", text, re.M)
+    return m.group(1).strip() if m else None
+
+
+def aramid_md_as_recorded(root: Path) -> str | None:
+    """What the installed tool writes for the stack and package manager that
+    ARAMID.md ITSELF records, onboarding date as recorded; None when the file
+    is missing, unreadable, or records neither line.
+
+    It never detects: detecting walks the tree when there is no root
+    pyproject.toml, which a blocking hook cannot afford, and what is on one
+    machine's disk (an untracked file, a lock file) is not on another's while
+    ARAMID.md is tracked -- two machines would disagree about one file."""
+    try:
+        text = (root / "ARAMID.md").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    stack_note = _recorded_header(text, "Detected stack")
+    pkg_mgr = _recorded_header(text, "Package manager")
+    if stack_note is None or pkg_mgr is None:
+        return None
+    return aramid_md_text(
+        root,
+        set() if stack_note == "unknown" else set(stack_note.split(", ")),
+        None if pkg_mgr == "none" else pkg_mgr)
 
 
 # --------------------------------------------------------------- gitignore ---
