@@ -16,37 +16,41 @@ def behind(root: Path) -> list[str]:
     """Labels, in the order of LABELS, of the files that are STALE. Any other
     state (absent, damaged, tampered...) is `doctor`'s to report: a line at
     every session start for a file that was removed would never go away.
-    Never raises: a check that fails contributes nothing and the rest still run."""
-    from aramid import agent_files, agent_mcp, agent_settings
-    from aramid import hooks as hooks_mod
-    from aramid.commands import doctor, init
-
+    Never raises: a check that fails, an import included, contributes nothing
+    and the rest still run. Each check imports what it uses inside its own
+    body and looks the functions up as module attributes when it runs."""
     found: set[str] = set()
 
     def blocks():
+        from aramid import agent_files
         for name, state in agent_files.agent_block_states(root):
             if state == "stale":
                 found.add(f"{name} block")
 
-    def hooks():
+    def agent_hooks():
+        from aramid import agent_settings
         if agent_settings.settings_state(root) == "stale":
             found.add("agent hooks")
 
     def mcp():
+        from aramid import agent_mcp
         if agent_mcp.mcp_state(root) == "stale":
             found.add("MCP entry")
 
     def shims():
+        from aramid import hooks
+        from aramid.commands import doctor
         # The second probe covers a hooks directory another tool moved, which
         # the first does not look at; its other lines report and do not count.
         # Both probes ask git where the hooks directory is; once is enough.
-        with hooks_mod.hooks_dir_once():
+        with hooks.hooks_dir_once():
             stale = doctor.probe_stale_shims(root)
             relocated = doctor.probe_relocated_shims(root)
         if stale or any("is STALE" in line for line in relocated):
             found.add("git hook shims")
 
     def aramid_md():
+        from aramid.commands import init
         wanted = init.aramid_md_as_recorded(root)
         if wanted is None:
             return
@@ -54,7 +58,7 @@ def behind(root: Path) -> list[str]:
         if wanted.replace("\r\n", "\n") != have.replace("\r\n", "\n"):
             found.add("ARAMID.md")
 
-    for check in (blocks, hooks, mcp, shims, aramid_md):
+    for check in (blocks, agent_hooks, mcp, shims, aramid_md):
         with contextlib.suppress(Exception):
             check()
     return [label for label in LABELS if label in found]

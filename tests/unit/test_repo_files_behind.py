@@ -163,3 +163,34 @@ def test_the_hooks_directory_is_asked_of_git_once(init_repo, monkeypatch):
     monkeypatch.setattr(hooks, "_git_config", lambda root, key: keys.append(key) or real(root, key))
     repo_files.behind(init_repo)
     assert keys.count("core.hooksPath") == 1
+
+
+def test_a_wanted_text_with_crlf_against_an_lf_file_does_not_count(monkeypatch, tmp_path):
+    # The file is read in text mode, so CRLF on disk never reaches the compare;
+    # this arm puts the CRLF on the wanted side, where only the normalising can help.
+    states(monkeypatch, blocks=[], settings="ok", mcp="ok", md="a\r\nb\r\n")
+    (tmp_path / "ARAMID.md").write_bytes(b"a\nb\n")
+    assert repo_files.behind(tmp_path) == []
+
+
+def test_a_module_that_cannot_be_imported_costs_only_its_own_check(monkeypatch, tmp_path):
+    import aramid.commands
+    states(monkeypatch, blocks=[("CLAUDE.md", "stale")], settings="stale", mcp="stale",
+           shims=["stale"], md="new\n")
+    (tmp_path / "ARAMID.md").write_text("old\n", encoding="utf-8")
+    # `from aramid.commands import doctor` takes the package attribute first, and
+    # the module is already imported here: remove both so the import really fails.
+    monkeypatch.delattr(aramid.commands, "doctor")
+    monkeypatch.setitem(sys.modules, "aramid.commands.doctor", None)
+    assert repo_files.behind(tmp_path) == ["CLAUDE.md block", "agent hooks", "MCP entry", "ARAMID.md"]
+
+
+def test_a_claude_md_block_edited_by_hand_inside_its_fence_is_named(init_repo):
+    # The real functions, no fakes: `behind` swallows every exception, so only a
+    # test that sees a real file reported would notice a check that always fails.
+    path = init_repo / "CLAUDE.md"
+    text = path.read_text(encoding="utf-8")
+    assert "Read `ARAMID.md` before your first commit." in text
+    path.write_text(text.replace("Read `ARAMID.md` before", "Skim `ARAMID.md` before"), encoding="utf-8")
+    assert agent_files.agent_block_states(init_repo)[0] == ("CLAUDE.md", "stale")
+    assert repo_files.behind(init_repo) == ["CLAUDE.md block"]

@@ -128,7 +128,8 @@ def _ask_git_for_hooks_dir(root: Path) -> Path:
 
 
 # Answers `hooks_dir` has given inside a `hooks_dir_once()` block, by root as
-# given; None outside any block. A ContextVar, so threads share nothing.
+# given; None outside any block. A ContextVar: a thread started outside a block
+# never sees a block's answers, and nothing starts a thread inside one.
 _remembered_dirs: contextvars.ContextVar[dict[Path, Path] | None] = contextvars.ContextVar(
     "aramid_hooks_dir_once", default=None)
 
