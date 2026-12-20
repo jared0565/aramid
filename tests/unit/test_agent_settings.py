@@ -429,6 +429,17 @@ def test_the_background_check_switched_to_false_by_hand_is_tampering(tmp_path):
     assert agent_settings.settings_state(tmp_path) == "tampered"
 
 
+@pytest.mark.parametrize("value", [1, 1.0])
+def test_a_background_flag_that_only_equals_true_is_tampering(tmp_path, value):
+    """`1 == True` and `1.0 == True` in Python: the value must be the
+    template's own, type included."""
+    agent_settings.merge_claude_settings(tmp_path)
+    data = _read(tmp_path)
+    data["hooks"]["SessionStart"][0]["hooks"][1]["async"] = value
+    _write(tmp_path, data)
+    assert agent_settings.settings_state(tmp_path) == "tampered"
+
+
 def test_the_blocking_hook_made_background_by_hand_is_tampering(tmp_path):
     agent_settings.merge_claude_settings(tmp_path)
     data = _read(tmp_path)

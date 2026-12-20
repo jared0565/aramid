@@ -129,6 +129,18 @@ def test_update_lines_that_raise_cost_nothing_else(monkeypatch, onboarded_repo):
     assert agent_hook._session_context(onboarded_repo).startswith(agent_hook._FIXED[0])
 
 
+def test_a_settings_grade_that_raises_costs_only_the_update_lines(monkeypatch, onboarded_repo):
+    """The grade is read inside the update lines' guarded step. Moved out of
+    it, a raising grade would take the whole blocking hook down."""
+    monkeypatch.setattr(update_lines, "session_lines", lines(["aramid: UPDATE-LINE"]))
+    monkeypatch.setattr(agent_settings, "settings_state", lambda root: 1 / 0)
+    block = agent_hook._session_context(onboarded_repo)
+    got = block.split("\n")
+    assert got[:2] == list(agent_hook._FIXED)
+    assert got[2].startswith("aramid: open findings")
+    assert "UPDATE-LINE" not in block
+
+
 def test_the_session_is_told_a_background_check_runs_only_where_its_hook_is_installed(monkeypatch,
                                                                                       onboarded_repo):
     """Settings graded `ok` hold the background hook, so the blocking hook

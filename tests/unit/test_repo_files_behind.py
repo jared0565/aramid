@@ -138,6 +138,16 @@ def test_a_file_that_records_no_stack_gives_no_text(init_repo, tmp_path):
     assert init.aramid_md_as_recorded(tmp_path / "nowhere") is None
 
 
+@pytest.mark.parametrize("only", [
+    "- **Detected stack:** python\n",
+    "- **Package manager:** uv\n"])
+def test_a_file_that_records_only_one_of_the_two_header_lines_gives_no_text(tmp_path, only):
+    # `or` -> `and` in the guard passed every other test here: each of them
+    # gives the function both lines or neither.
+    (tmp_path / "ARAMID.md").write_text("# ARAMID\n\n" + only, encoding="utf-8")
+    assert init.aramid_md_as_recorded(tmp_path) is None
+
+
 def test_a_recorded_stack_of_several_and_a_package_manager_are_rendered_back(tmp_path):
     init._write_aramid_md(tmp_path, {"python", "node"}, "uv")
     text = (tmp_path / "ARAMID.md").read_text(encoding="utf-8")

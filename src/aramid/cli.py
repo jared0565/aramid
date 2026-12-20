@@ -261,8 +261,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="agent-harness hook endpoint (Claude Code): session-start "
              "prints live gate posture for the session's context; "
              "pre-tool-use screens git commands for hook-bypass flags "
-             "(advisory while baking, deny when armed); any other event "
-             "is a silent no-op")
+             "(advisory while baking, deny when armed); release-check "
+             "looks for a newer release in the background when a session "
+             "opens and prints a line only if there is news; any other "
+             "event is a silent no-op")
     # Deliberately NOT choices=[...]: an event name from a newer template
     # must no-op (exit 0), never die in argparse -- fail-open.
     p_agent_hook.add_argument("event")

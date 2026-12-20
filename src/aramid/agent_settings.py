@@ -180,7 +180,8 @@ def _shape_ok(entry: dict) -> bool:
         extras = _hook_extras(h.get("command", ""))
         if set(h.keys()) != _ALLOWED_HOOK_KEYS | set(extras):
             return False
-        if any(h[k] != v for k, v in extras.items()):
+        # Type as well as value: `1 == True` and `1.0 == True` in Python.
+        if any(type(h[k]) is not type(v) or h[k] != v for k, v in extras.items()):
             return False
         if h.get("type") != "command":
             return False
