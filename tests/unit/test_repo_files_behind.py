@@ -155,3 +155,11 @@ def test_one_changed_line_in_aramid_md_is_named(init_repo):
     path = init_repo / "ARAMID.md"
     path.write_text(path.read_text(encoding="utf-8") + "\nextra\n", encoding="utf-8")
     assert repo_files.behind(init_repo) == ["ARAMID.md"]
+
+
+def test_the_hooks_directory_is_asked_of_git_once(init_repo, monkeypatch):
+    from aramid import hooks
+    real, keys = hooks._git_config, []
+    monkeypatch.setattr(hooks, "_git_config", lambda root, key: keys.append(key) or real(root, key))
+    repo_files.behind(init_repo)
+    assert keys.count("core.hooksPath") == 1

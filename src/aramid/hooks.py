@@ -22,6 +22,8 @@ Hooks inherit the parent process' environment already (git does not
 sanitize it), so `ARAMID_ACCEPT_DEGRADED` reaches the engine with no
 special forwarding logic needed here.
 """
+import contextlib
+import contextvars
 import re
 import stat
 import subprocess
@@ -105,12 +107,47 @@ def hooks_dir(root: Path) -> Path:
     runs this checkout's hooks (`_git_hooks_path`: `<root>/.git/hooks`, or in
     a linked worktree the main repo's); else, when git cannot answer, the
     standard `<root>/.git/hooks`. A relative `core.hooksPath` is resolved
-    against `root` (git resolves it against the working-tree top level)."""
+    against `root` (git resolves it against the working-tree top level).
+    Inside `hooks_dir_once()` the answer for a `root` is worked out the first
+    time and repeated for the rest of the block."""
+    remembered = _remembered_dirs.get()
+    if remembered is not None and root in remembered:
+        return remembered[root]
+    found = _ask_git_for_hooks_dir(root)
+    if remembered is not None:
+        remembered[root] = found
+    return found
+
+
+def _ask_git_for_hooks_dir(root: Path) -> Path:
     configured = _git_config(root, "core.hooksPath")
     if configured:
         p = Path(configured)
         return p.resolve() if p.is_absolute() else (root / p).resolve()
     return _git_hooks_path(root) or root / ".git" / "hooks"
+
+
+# Answers `hooks_dir` has given inside a `hooks_dir_once()` block, by root as
+# given; None outside any block. A ContextVar, so threads share nothing.
+_remembered_dirs: contextvars.ContextVar[dict[Path, Path] | None] = contextvars.ContextVar(
+    "aramid_hooks_dir_once", default=None)
+
+
+@contextlib.contextmanager
+def hooks_dir_once():
+    """Within the block `hooks_dir` asks git once per root (each git start costs
+    about 100 ms, and a read-only comparison asks several times). Only a
+    read-only caller may open one: `install()` changes hook state and must
+    never read a remembered answer. A block inside a block shares the outer
+    one's answers; the outermost removes them, also when left by an exception."""
+    if _remembered_dirs.get() is not None:
+        yield
+        return
+    token = _remembered_dirs.set({})
+    try:
+        yield
+    finally:
+        _remembered_dirs.reset(token)
 
 
 def _exit_case_lines(gate: Gate, match_ci: bool = False) -> list[str]:

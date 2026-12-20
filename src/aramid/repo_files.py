@@ -18,6 +18,7 @@ def behind(root: Path) -> list[str]:
     every session start for a file that was removed would never go away.
     Never raises: a check that fails contributes nothing and the rest still run."""
     from aramid import agent_files, agent_mcp, agent_settings
+    from aramid import hooks as hooks_mod
     from aramid.commands import doctor, init
 
     found: set[str] = set()
@@ -38,8 +39,11 @@ def behind(root: Path) -> list[str]:
     def shims():
         # The second probe covers a hooks directory another tool moved, which
         # the first does not look at; its other lines report and do not count.
-        if doctor.probe_stale_shims(root) or any(
-                "is STALE" in line for line in doctor.probe_relocated_shims(root)):
+        # Both probes ask git where the hooks directory is; once is enough.
+        with hooks_mod.hooks_dir_once():
+            stale = doctor.probe_stale_shims(root)
+            relocated = doctor.probe_relocated_shims(root)
+        if stale or any("is STALE" in line for line in relocated):
             found.add("git hook shims")
 
     def aramid_md():
