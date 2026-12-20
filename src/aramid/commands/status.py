@@ -654,6 +654,14 @@ def cmd_status(root) -> int:
         lines.extend(fleet.delivery_lines(root, surface="status",
                                           now=datetime.now(timezone.utc).isoformat()))
 
+        # --- update notice: reads the stored record, never checks; never raises ---
+        import time
+
+        import aramid
+        from aramid import update_lines
+        lines.extend(update_lines.status_lines(root, installed=aramid.__version__,
+                                               now=time.time()))
+
         print("\n".join(lines))
         return 0
     except Exception as exc:

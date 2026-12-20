@@ -357,6 +357,17 @@ Nothing else goes there. Fixes and changes reach you in a release. After
 upgrading, re-run `aramid init` to refresh this file and the aramid block in
 `CLAUDE.md` / `AGENTS.md`.
 
+## When a newer aramid exists
+
+A session that opens with `aramid: UPDATE AVAILABLE <version> (installed
+<version>)` is being told that a newer aramid release has been published,
+and that PyPI and aramid's GitHub release agree on its contents. Tell the
+operator, and never update aramid for them. Until aramid has an update
+command of its own, the operator updates it the way it was installed on
+this machine. The re-run of `aramid init` that the section above asks for
+after an upgrade is the operator's to do, or yours once you have asked
+them. `aramid status` shows the same on its `update:` line.
+
 ## About the full-history secrets scan
 
 `aramid init` ran a one-time full-history gitleaks scan across this repo. Any

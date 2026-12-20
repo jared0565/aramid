@@ -15,8 +15,8 @@ does not know (forward compatibility with newer harness configs), and on
 ANY internal error, exit 0 with no output. The block is built fully before
 a single print so a mid-build exception can never emit a half-rendered
 context. The git-hook gate beneath still enforces; this layer only informs.
-One exception to "nothing on error": a pending handover's lines are built
-before the posture block and still print when it raises (Ruling R2). Every
+Exceptions to "nothing on error": a pending handover's lines (Ruling R2) and
+the update lines are built first and print if the posture block raises. Every
 output goes through one encoding choke point (`_utf8_stdout` / `_emit`), so
 no text this module prints can make the print itself raise -- that once
 turned the fail-open catch into a silent hook on Windows (final review C1).
@@ -51,12 +51,12 @@ sitting in another command's arguments can match (`echo git commit
 quoted never does (`echo "git commit --no-verify"` is one token, not a
 `git` invocation at all).
 
-Budget: < 2 s. Reads only the local ledger, the config and, for
-session-start, the handover file (`.aramid/handover.json`, verified with
-the machine key `~/.aramid/handover.key`; capped at 1 MiB) -- no scans, no
-network. Git: one `rev-parse` to find the repo, and more only when an open
-drain finding names a commit or a handover is pending. Heavy imports stay
-inside functions so the non-matching paths stay cheap.
+Budget: < 2 s, no scans, no network. Reads the local ledger and the config;
+session-start also reads the handover file (`.aramid/handover.json`, under
+1 MiB, verified with `~/.aramid/handover.key`) and the release record, reads
+the fleet store and records in it which notices it showed, and compares this
+repo's aramid files with what this aramid writes. Git: one `rev-parse` for the
+repo, up to two for its hooks directory, more for a drain finding or handover.
 """
 from pathlib import Path
 
@@ -325,22 +325,33 @@ def _handover_lines(repo: Path, now) -> list[str]:
 
 
 def _session_context(repo: Path, *, git_missing: bool = False) -> str:
+    import time
     from datetime import datetime, timezone
 
     # Ruling R2: the handover is computed BEFORE the ledger is opened, and it
     # is still printed when the rest of the block raises (a locked or corrupt
     # ledger after a crash is exactly when a handover matters).
     handover_lines = _handover_lines(repo, datetime.now(timezone.utc))
+    # The update lines need no ledger either, so they too are built before it
+    # is opened and outlive a ledger that cannot be read; a failure of their
+    # own costs only them.
+    try:
+        import aramid
+        from aramid import update_lines
+        updates = update_lines.session_lines(repo, installed=aramid.__version__,
+                                             now=time.time())
+    except Exception:
+        updates = []
     try:
         posture = _posture_context(repo)
     except Exception:
-        if not handover_lines:
+        if not handover_lines and not updates:
             raise
         posture = ""
     # Round 342: the fixed lines lead (round 341's no-git line ahead of the
-    # banner it qualifies), then the handover, cut so the whole block fits
-    # `_SESSION_BUDGET`, then the ledger's lines.
-    lead = [*([_NO_GIT] if git_missing else []), *_FIXED]
+    # banner it qualifies), then the update lines, then the handover, cut so
+    # the whole block fits `_SESSION_BUDGET`, then the ledger's lines.
+    lead = [*([_NO_GIT] if git_missing else []), *_FIXED, *updates]
     room = _SESSION_BUDGET - sum(len(ln) + 1 for ln in lead) - len(posture)
     shown = _fit_handover(handover_lines, room)
     return "".join(ln + "\n" for ln in [*lead, *shown]) + posture
