@@ -29,7 +29,7 @@ from aramid import autolearn
 from aramid import config as config_mod
 from aramid import cpu_cap, drain_job, drain_limits
 from aramid import fleet, health
-from aramid import gitutil, leftovers, policy, queue, redact, registry, toolpath, triage
+from aramid import gitutil, leftovers, policy, queue, redact, registry, release_check, toolpath, triage
 from aramid import ledger as ledger_mod
 from aramid.commands import schedule as schedule_mod
 from aramid.consumers import base as consumers_base
@@ -972,6 +972,15 @@ def cmd_drain(targets: list, *, dry_run: bool = False, max_items: int | None = N
             fleet.run_judgement(clock(), aramid_version=__version__)
         except Exception as exc:
             print(f"aramid drain: fleet judgement skipped: {exc}", file=sys.stderr)
+
+        # Keep the release record recent for the session-start hook, which
+        # never asks the network. `refresh` decides whether the check is on
+        # and gives up after its own budget; a failure here never fails the drain.
+        try:
+            release_check.refresh(min_interval_s=release_check.AUTO_INTERVAL_S,
+                                  now=time.time())
+        except Exception as exc:
+            print(f"aramid drain: release check skipped: {exc}", file=sys.stderr)
         print(f"aramid drain: {drained} item(s) drained, "
               f"{len(candidates) - drained} left")
         return 2 if degraded else 0
