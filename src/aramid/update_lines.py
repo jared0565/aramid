@@ -23,7 +23,11 @@ _FAILED = {
     "timeout": "the check took too long",
 }
 
-_CALL_TOOL = "; call the aramid_version tool to check now."
+# The opening words of the update line. The session-start hook picks that line
+# out of what `session_lines` returned by these words, so it builds from here.
+UPDATE_AVAILABLE = "aramid: UPDATE AVAILABLE "
+
+_CALL_TOOL ="; call the aramid_version tool to check now."
 
 
 def age(seconds: float) -> str:
@@ -74,7 +78,7 @@ def session_lines(root: Path, *, installed: str, now: float,
         record = release_check.read_record()
         newest = release_check.available(installed, record)
         if newest is not None:
-            lines.append(f"aramid: UPDATE AVAILABLE {newest} (installed {installed})."
+            lines.append(f"{UPDATE_AVAILABLE}{newest} (installed {installed})."
                          " Tell the operator; do not update for them.")
         stale = (_stale_line(root, record, now, background)
                  if release_check.is_stale(record, now) else None)

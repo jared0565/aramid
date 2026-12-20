@@ -1,0 +1,123 @@
+"""The blocking session-start hook shows the UPDATE AVAILABLE line to the person
+as a `systemMessage`, and hands the session the whole block as context, all
+inside the harness's 10,000-character output limit. With no such line the
+output is the plain block, as it always was."""
+import json
+import subprocess
+
+import pytest
+
+from aramid import handover, update_lines
+from aramid.commands import agent_hook
+
+TRUNCATED = "aramid: | ... (truncated; 'aramid handover show' prints all of it)"
+LINE = "aramid: UPDATE AVAILABLE 9.9.9 (installed 0.0.1). Tell the operator; do not update for them."
+
+
+@pytest.fixture(autouse=True)
+def _frozen_age(monkeypatch):
+    """The handover line states an age at one-second resolution; a second
+    ticking over between two renderings of the block failed a full run on
+    2026-11-25. Every block here states the same age."""
+    monkeypatch.setattr(handover, "age", lambda written_at, now: "4s")
+
+
+def _repo(tmp_path):
+    r = tmp_path / "r"
+    r.mkdir()
+    for a in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"],
+              ["config", "user.name", "t"]):
+        subprocess.run(["git", *a], cwd=r, check=True, capture_output=True)
+    (r / "aramid.toml").write_text("schema_version = 1\n", encoding="utf-8")
+    (r / "app.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=r, check=True,
+                   capture_output=True)
+    return r
+
+
+@pytest.fixture
+def onboarded_repo(tmp_path):
+    return _repo(tmp_path)
+
+
+@pytest.fixture
+def repo_with_quoted_handover(tmp_path):
+    """A verified handover with a 7,900-character body in 40-character lines,
+    each line forty quotation marks: two characters each once it is JSON."""
+    r = _repo(tmp_path)
+    line = '"' * 39 + "\n"
+    handover.write(r, (line * (7900 // 40 + 1))[:7900])
+    return r
+
+
+def test_with_an_update_the_user_is_shown_the_line_and_the_session_gets_the_whole_block(
+        onboarded_repo, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    monkeypatch.setattr(agent_hook, "_posture_context", lambda *a, **k: 'aramid: posture → "ok"\n')
+    block = agent_hook._session_context(onboarded_repo)
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    raw = capsys.readouterr().out
+    assert json.loads(raw) == {"systemMessage": LINE,
+                               "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": block}}
+    assert "→" in block and "→" in raw                    # written as itself, not as a six-character escape
+
+
+def test_the_whole_output_stays_inside_the_harness_limit(repo_with_quoted_handover, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    unshrunk = agent_hook._session_context(repo_with_quoted_handover)
+    assert len(json.dumps(unshrunk, ensure_ascii=False)) > 10_000          # the control: as it is, it would not fit
+    assert agent_hook.cmd_agent_hook("session-start", repo_with_quoted_handover) == 0
+    raw = capsys.readouterr().out
+    out = json.loads(raw)
+    block = out["hookSpecificOutput"]["additionalContext"]
+    assert len(raw) <= 10_000 and out["systemMessage"] == LINE
+    assert block.split("\n")[:3] == [*agent_hook._FIXED, LINE] and TRUNCATED in block
+
+
+def test_a_block_that_cannot_be_made_to_fit_goes_out_as_plain_text(repo_with_quoted_handover, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    monkeypatch.setattr(agent_hook, "_HOOK_OUTPUT_LIMIT", 50)              # nothing fits in fifty characters
+    assert agent_hook.cmd_agent_hook("session-start", repo_with_quoted_handover) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(agent_hook._FIXED[0]) and LINE in out            # plain text: the session still has it
+
+
+def test_a_line_that_only_looks_like_an_update_in_the_block_is_not_shown_to_the_user(onboarded_repo, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [])
+    monkeypatch.setattr(agent_hook, "_posture_context", lambda *a, **k: LINE + "\n")
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(agent_hook._FIXED[0]) and LINE in out        # plain text, not JSON
+
+
+def test_without_an_update_the_output_is_the_plain_block(onboarded_repo, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: ["aramid: some other line"])
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    assert capsys.readouterr().out == agent_hook._session_context(onboarded_repo)
+
+
+def test_only_the_update_line_is_shown_when_another_line_comes_with_it(onboarded_repo, monkeypatch, capsys):
+    other = "aramid: the release check is failing; `aramid status` says why."
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [other, LINE])
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["systemMessage"] == LINE and other in out["hookSpecificOutput"]["additionalContext"]
+
+
+def test_a_failure_while_building_the_json_leaves_the_plain_block(onboarded_repo, monkeypatch, capsys):
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    monkeypatch.setattr(agent_hook, "_HOOK_OUTPUT_LIMIT", "not a number")  # the measuring raises
+    assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(agent_hook._FIXED[0]) and LINE in out
+
+
+def test_the_update_line_is_built_from_the_constant_the_hook_recognises(monkeypatch):
+    from aramid import release_check
+    monkeypatch.setattr(release_check, "enabled", lambda: True)
+    monkeypatch.setattr(release_check, "read_record", lambda: None)
+    monkeypatch.setattr(release_check, "available", lambda installed, record: "9.9.9")
+    monkeypatch.setattr(release_check, "is_stale", lambda record, now: False)
+    got = update_lines.session_lines(None, installed="0.0.1", now=0.0)
+    assert got[0].startswith(update_lines.UPDATE_AVAILABLE)

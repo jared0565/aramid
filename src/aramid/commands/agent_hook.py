@@ -122,8 +122,45 @@ def _session_start(root: Path | None) -> int:
     repo = gitutil.armed_root(root)
     if repo is None:
         return 0
-    _emit(_session_context(repo, git_missing=gitutil.git_not_found()))
+    _emit(_session_output(repo, git_missing=gitutil.git_not_found()))
     return 0
+
+
+# Claude Code's limit on a hook's output. The whole JSON text is held within
+# it, so nothing here depends on whether the harness counts the raw output or
+# each field.
+_HOOK_OUTPUT_LIMIT = 10_000
+
+
+def _session_output(repo: Path, *, git_missing: bool) -> str:
+    """What the blocking hook prints. The plain block, unless `update_lines`
+    produced an UPDATE AVAILABLE line: then one JSON object, that line as the
+    person's `systemMessage` and the whole block as the session's context.
+    JSON writes each quotation mark, backslash and line break as two
+    characters, so a block inside its own budget can come out too long: the
+    block is built again with its budget lowered by the excess, at most three
+    times, and if it still does not fit the plain block goes out and the
+    person does not see the line this session. Nothing here may fail the hook."""
+    plain, line = _session_parts(repo, git_missing=git_missing)
+    if line is None:
+        return plain
+    try:
+        import json
+        block, budget = plain, _SESSION_BUDGET
+        for rebuilds in range(4):
+            text = json.dumps({"systemMessage": line,
+                               "hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                      "additionalContext": block}},
+                              ensure_ascii=False) + "\n"
+            excess = len(text) - _HOOK_OUTPUT_LIMIT
+            if excess <= 0:
+                return text
+            if rebuilds < 3:
+                budget -= excess
+                block, _ = _session_parts(repo, git_missing=git_missing, budget=budget)
+    except Exception:
+        return plain    # the person misses one line; the session still gets the block
+    return plain
 
 
 # A background hook's process is nobody's to end: if it hangs somewhere the
@@ -377,6 +414,18 @@ def _handover_lines(repo: Path, now) -> list[str]:
 
 
 def _session_context(repo: Path, *, git_missing: bool = False) -> str:
+    return _session_parts(repo, git_missing=git_missing)[0]
+
+
+def _session_parts(repo: Path, *, git_missing: bool = False,
+                   budget: int | None = None) -> tuple[str, str | None]:
+    """The block, built to fit `budget`, and the UPDATE AVAILABLE line when
+    `update_lines` returned one. That line is taken from the values it
+    returned, never found by searching the block, which also holds text a
+    store file supplied. `budget` defaults to `_SESSION_BUDGET`, read when
+    called (a test patches the module's value)."""
+    if budget is None:
+        budget = _SESSION_BUDGET
     import time
     from datetime import datetime, timezone
 
@@ -407,9 +456,10 @@ def _session_context(repo: Path, *, git_missing: bool = False) -> str:
     # banner it qualifies), then the update lines, then the handover, cut so
     # the whole block fits `_SESSION_BUDGET`, then the ledger's lines.
     lead = [*([_NO_GIT] if git_missing else []), *_FIXED, *updates]
-    room = _SESSION_BUDGET - sum(len(ln) + 1 for ln in lead) - len(posture)
+    room = budget - sum(len(ln) + 1 for ln in lead) - len(posture)
     shown = _fit_handover(handover_lines, room)
-    return "".join(ln + "\n" for ln in [*lead, *shown]) + posture
+    update = next((ln for ln in updates if ln.startswith(update_lines.UPDATE_AVAILABLE)), None)
+    return "".join(ln + "\n" for ln in [*lead, *shown]) + posture, update
 
 
 def _posture_context(repo: Path) -> str:
