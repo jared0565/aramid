@@ -12,6 +12,69 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+### Added
+
+- **aramid tells a session, and you, when a newer release exists.** It
+  installs nothing: you update as before (`pip install --upgrade aramid`, then
+  `aramid init` in each repo). A new session in an onboarded repo gets one line
+  when a verified newer release exists: `aramid: UPDATE AVAILABLE <version>
+  (installed <version>). Tell the operator; do not update for them.` When
+  that line appears, the hook also prints its output as JSON so that Claude
+  Code shows the line to you directly (as a `systemMessage`); in every other
+  case the session-start output is exactly what it was. Two further lines can
+  follow. When the record of the check is old or missing, the session is told
+  so and, where the repo's `.mcp.json` gives it aramid's tools, asked to call
+  `aramid_version` (it is not asked in a repo that has the background hook
+  below, which is checking already). When the last attempts failed, it is told
+  once that the check is failing and that `aramid status` says why, and is not
+  asked to call anything.
+- **`aramid status` has an `update:` line**: the newest release and how long ago
+  it was checked, `not checked yet`, that the check is switched off, that the
+  build is not offered an update (a dev build), or why the last attempt failed
+  (could not read PyPI, PyPI listed no releases, could not read GitHub, took too
+  long). Two more lines say when a newer release on PyPI is held back because
+  GitHub's record of it does not match, or has no matching GitHub release yet.
+  `status` reads the record and never asks the network.
+- **A `files:` line, and a session line, when this repo's aramid files differ
+  from what the installed aramid writes** (the `CLAUDE.md` and `AGENTS.md`
+  blocks, the agent hooks, the MCP entry, the git hook shims, `ARAMID.md`; only
+  files that exist and are out of date, not missing ones, which `aramid doctor`
+  reports). The session line asks the agent to ask you before re-running
+  `aramid init`; while an update is available, that line waits.
+- **The twelfth MCP tool, `aramid_version`**: the version this server is
+  running, the version installed, the newest release, whether this repo's
+  aramid files differ, and one next step (`nothing to do`, `ask the operator`,
+  `ask the operator before re-running aramid init`, or to reconnect the
+  server after an upgrade). It asks the network, at most once a minute. It
+  installs nothing.
+- **A background `SessionStart` hook** (`aramid agent-hook release-check`,
+  registered with `"async": true`) checks for a release as a session opens, at
+  most once an hour, shared with the scheduled drain, and prints a line only
+  if there is news. Existing repos get it after their next `aramid init`.
+
+### Changed
+
+- **A repo that this release has refreshed reads as `tampered` to an older
+  aramid.** The settings check now requires an extra key on aramid's own hook
+  entry (`async`) to match the template in type and value, and an older aramid
+  does not know the second hook. `aramid status` there says `hooks tampered`
+  and `aramid doctor` exits 2. Machines that share a repo should upgrade
+  aramid together before they re-run `aramid init`.
+- **aramid now contacts the network on its own for one purpose.** The check
+  asks `pypi.org` and `api.github.com`, about aramid's own releases and
+  nothing else, over https, following no redirects, through the machine's
+  proxy settings. A release is offered only when PyPI and aramid's GitHub
+  release agree on the wheel's digest. Three things run it: the scheduled
+  drain (at most once an hour), the `aramid_version` tool, and the background
+  hook above. The record is only as fresh as the last of them to run, so a
+  machine with no scheduled drain learns of a release when the tool is called
+  or a session opens in a repo that has the hook. A gate (`aramid check`, the
+  git hooks), `aramid status` and the blocking session-start hook still make no
+  network request. The check is on by default. To switch it off, set
+  `check = false` under `[update]` in `~/.aramid/config.toml`, or set
+  `ARAMID_UPDATE_CHECK=0` (also `off`, `false`, `no`). Both can only switch it
+  off; a repository's own `aramid.toml` cannot switch it either way.
+
 ### Fixed
 
 - **A session start reads the ledger's event log once, not eight times.** The
