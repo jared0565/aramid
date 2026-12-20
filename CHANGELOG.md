@@ -39,9 +39,11 @@ to publish a tag that disagrees with it.
   never asks the network.
 - **A `files:` line, and a session line, when this repo's aramid files differ
   from what the installed aramid writes** (the `CLAUDE.md` and `AGENTS.md`
-  blocks, the agent hooks, the MCP entry, the git hook shims, `ARAMID.md`; only
-  files that are simply out of date; a file that is missing, damaged or altered
-  by hand is `aramid doctor`'s to report). The session line asks the agent to
+  blocks, the agent hooks, the MCP entry, the git hook shims, `ARAMID.md`). The
+  line names a file that differs from what the installed aramid writes for it,
+  a block or an `ARAMID.md` edited by hand included. A file that is missing,
+  damaged, unreadable or unparseable, and a settings or MCP entry graded
+  `tampered`, stay `aramid doctor`'s to report. The session line asks the agent to
   ask you before re-running `aramid init`; while an update is available, the
   session line waits, but `aramid status` still shows the `files:` line.
 - **The twelfth MCP tool, `aramid_version`**: the version this server is
@@ -69,7 +71,7 @@ to publish a tag that disagrees with it.
   and `aramid init` repairs it.
 - **An extra key on aramid's own hook entry is graded strictly.** It must match
   the template in type and value, or the entry grades `tampered`.
-- **aramid now contacts the network on its own for one purpose.** The check
+- **The release check is the one kind of request this release adds.** It
   asks `pypi.org` and `api.github.com`, about aramid's own releases and nothing
   else, over https, following no redirects, through the machine's proxy
   settings. A release is offered only when PyPI and aramid's GitHub release
@@ -77,12 +79,16 @@ to publish a tag that disagrees with it.
   most once an hour), the `aramid_version` tool, and the background hook above.
   The record is only as fresh as the last of them to run, so a machine with no
   scheduled drain learns of a release when the tool is called or a session
-  opens in a repo that has the hook. A gate (`aramid check`, the git hooks),
-  `aramid status` and the blocking session-start hook still make no network
-  request. The check is on by default. To switch it off, set `check = false`
-  under `[update]` in `~/.aramid/config.toml`, or set `ARAMID_UPDATE_CHECK=0`
-  (also `off`, `false`, `no`). Both can only switch it off; a repository's own
-  `aramid.toml` cannot switch it either way.
+  opens in a repo that has the hook. The release check never runs from a gate
+  (`aramid check`, the git hooks), from `aramid status` or from the blocking
+  session-start hook. It is separate from the network use aramid already had,
+  for example the dependency audit at the push gate (pip-audit asks PyPI), the
+  drain's LLM review (it calls its provider) and `aramid doctor --fix` (it
+  downloads the pinned gitleaks). The check is on by default. To switch the
+  release check off, set `check = false` under `[update]` in
+  `~/.aramid/config.toml`, or set `ARAMID_UPDATE_CHECK=0` (also `off`, `false`,
+  `no`). Both can only switch it off; a repository's own `aramid.toml` cannot
+  switch it either way. Neither changes aramid's other network use.
 
 ### Fixed
 
@@ -92,7 +98,9 @@ to publish a tag that disagrees with it.
   with a long history. In a repo with 15,896 events a session start took a
   median of 1.83 s and now takes 0.88 s (seven runs each, measured
   2026-12-18), and it prints exactly what it printed before. A repo with a
-  short history gains little. Nothing `aramid init` writes changed.
+  short history gains little. This fix changes nothing `aramid init` writes.
+- **A session-start block printed while the ledger cannot be read now ends
+  with one line saying the open findings could not be read.**
 
 ## [0.21.9] — 2026-12-12
 

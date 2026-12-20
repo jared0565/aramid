@@ -1,6 +1,7 @@
 """The one request the release check makes: https to two hosts, capped, timed, no redirects."""
 import http.client
 import urllib.error
+import urllib.request
 
 import pytest
 
@@ -110,6 +111,15 @@ def test_past_the_deadline_nothing_is_opened(monkeypatch):
 def test_a_redirect_is_never_followed():
     assert release_fetch._NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://example.com/") is None
     assert any(isinstance(h, release_fetch._NoRedirect) for h in release_fetch._build_opener().handlers)
+
+
+def test_the_opener_holds_no_stock_redirect_handler():
+    """Beside ours, a stock handler would still follow a redirect to a host
+    that was never checked. `_NoRedirect` is a subclass of it, so the type is
+    compared exactly."""
+    handlers = release_fetch._build_opener().handlers
+    assert not any(type(h) is urllib.request.HTTPRedirectHandler for h in handlers)
+    assert sum(isinstance(h, urllib.request.HTTPRedirectHandler) for h in handlers) == 1
 
 
 def test_open_goes_through_that_opener(monkeypatch):

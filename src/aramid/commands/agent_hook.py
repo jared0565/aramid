@@ -329,6 +329,12 @@ _MIN_EXCERPT = 500
 _BODY_PREFIX = "aramid: | "
 _TRUNCATED = _BODY_PREFIX + "... (truncated; 'aramid handover show' prints all of it)"
 
+# The ledger part when the ledger could not be read and the block is printed
+# anyway: a block with no findings line and nothing saying why reads as "no
+# open findings". Fixed text: nothing from the exception reaches the session.
+_LEDGER_UNREAD = ("aramid: the open findings could NOT be read, so none are shown here"
+                  " -- run: aramid status")
+
 # The two posture lines that need no ledger. They lead the block, so no
 # handover can push the gate banner out of what the agent is shown.
 _FIXED = (
@@ -467,7 +473,7 @@ def _gather_session(repo: Path) -> tuple[list[str], list[str], str, str | None]:
     except Exception:
         if not handover_lines and not updates:
             raise
-        posture = ""
+        posture = _LEDGER_UNREAD + "\n"
     return handover_lines, updates, posture, update
 
 

@@ -73,6 +73,15 @@ def test_a_digest_that_differs_is_passed_over_and_reported():
     assert release_check.newest_verified(fetcher(table)) == Verdict((0, 21, 9), "digest-mismatch")
 
 
+def test_when_every_digest_differs_nothing_is_offered_and_the_mismatch_is_reported():
+    """The one tamper signal: PyPI and the GitHub release disagree on the
+    wheel's digest for every release asked about. Reported as "no GitHub
+    release yet", a swapped wheel would read as a release still on its way."""
+    table = {release_check.PYPI_URL: (200, PYPI), GH.format(version="0.21.10"): gh("0.21.10", B),
+             GH.format(version="0.21.9"): gh("0.21.9", B)}
+    assert release_check.newest_verified(fetcher(table)) == Verdict(None, "digest-mismatch")
+
+
 @pytest.mark.parametrize("pypi_answer, reason", [
     ((0, None), "pypi-unreadable"), ((500, None), "pypi-unreadable"), ((200, "<html>"), "pypi-unreadable"),
     ((301, None), "pypi-unreadable"), ((200, {"releases": {}}), "pypi-shape"), ((200, {"info": {}}), "pypi-shape")])
