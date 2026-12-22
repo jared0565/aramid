@@ -228,3 +228,45 @@ def test_a_block_that_fits_on_the_fourth_measurement_goes_out_as_json(onboarded_
 def test_a_block_that_would_fit_only_on_a_fifth_measurement_goes_out_plain(onboarded_repo, monkeypatch):
     _scripted_render(monkeypatch, [*OVER[:4], FITS])
     assert agent_hook._session_output(onboarded_repo, git_missing=False) == OVER[0]
+
+
+EMOJI = chr(0x1F600)                                   # one character, two UTF-16 units
+
+
+def _measured(text):
+    """UTF-16 code units, counted without the code under test."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _as_json(line, block):
+    return json.dumps({"systemMessage": line,
+                       "hookSpecificOutput": {"hookEventName": "SessionStart",
+                                              "additionalContext": block}},
+                      ensure_ascii=False)
+
+
+def test_the_output_limit_counts_an_emoji_as_two(tmp_path, monkeypatch, capsys):
+    r = _repo(tmp_path)
+    handover.write(r, (EMOJI * 20 + '"' * 10 + "\n") * 130)
+    monkeypatch.setattr(update_lines, "session_lines", lambda *a, **k: [LINE])
+    unshrunk = agent_hook._session_context(r)
+    first = _as_json(LINE, unshrunk)
+    # The controls, on the first rendering: the block itself is not cut by either count,
+    assert TRUNCATED not in unshrunk and _measured(unshrunk) <= agent_hook._SESSION_BUDGET
+    assert _measured(first) > 10_000                  # its JSON is over the limit in units,
+    assert len(first) + 2 <= 10_000                   # and was within it counted in characters
+    assert agent_hook.cmd_agent_hook("session-start", r) == 0
+    raw = capsys.readouterr().out
+    assert _measured(raw) + 1 <= 10_000               # the final line break counts as two
+    assert json.loads(raw)["systemMessage"] == LINE
+    assert _measured(raw) < _measured(first)
+
+
+def test_the_second_rendering_gets_the_first_blocks_units_less_the_excess(onboarded_repo, monkeypatch):
+    first = EMOJI * 100 + '"' * 9000
+    calls = _scripted_render(monkeypatch, [first, FITS])
+    agent_hook._session_output(onboarded_repo, git_missing=False)
+    line = f"{update_lines.UPDATE_AVAILABLE}9.9.9 (installed 0.0.1)."
+    excess = _measured(_as_json(line, first)) + 2 - 10_000
+    assert excess > 0
+    assert calls[1] == _measured(first) - excess
