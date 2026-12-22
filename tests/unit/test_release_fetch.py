@@ -143,6 +143,19 @@ def test_an_answer_that_breaks_while_it_is_read_is_status_zero(monkeypatch):
     assert release_fetch.fetch_json(release_check.PYPI_URL, deadline=FAR) == (0, None) and answer.closed
 
 
-def test_a_body_nested_too_deep_for_the_parser_keeps_its_status_and_has_no_value(monkeypatch):
-    use(monkeypatch, Answer(200, b"[" * 100_000 + b"]" * 100_000))
+def test_a_parser_that_runs_out_of_depth_keeps_its_status_and_has_no_value(monkeypatch):
+    use(monkeypatch, Answer(200, b'{"a": 1}'))
+
+    def deep(_text):
+        raise RecursionError
+    monkeypatch.setattr(release_fetch.json, "loads", deep)
     assert release_fetch.fetch_json(release_check.PYPI_URL, deadline=FAR) == (200, None)
+
+
+def test_a_deeply_nested_answer_is_never_a_release(monkeypatch):
+    # Whether the parser gives up on this body is not stated: on Python 3.14 the
+    # nesting limit depends on the size of the stack. Either way it names no release.
+    use(monkeypatch, Answer(200, b"[" * 100_000 + b"]" * 100_000))
+    with pytest.raises(release_check.CheckFailed) as caught:
+        release_check.newest_verified(lambda url: release_fetch.fetch_json(url, deadline=FAR))
+    assert caught.value.reason == "pypi-unreadable"
