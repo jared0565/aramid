@@ -189,7 +189,11 @@ def test_a_raising_posture_block_still_gets_the_banner_and_the_handover(tmp_path
     lines = out.splitlines()
     assert lines[:2] == [GATED, TOOL]
     assert lines[2].startswith("aramid: PENDING HANDOVER written ")
-    assert lines[-1] == TRUNCATED
+    assert lines[-2] == TRUNCATED
+    # Without this line the block has no findings line and nothing saying
+    # why, which reads as "no open findings".
+    assert lines[-1] == ("aramid: the open findings could NOT be read, so none are shown"
+                         " here -- run: aramid status")
     assert len(out) <= ah._SESSION_BUDGET
     assert len(out) > ah._SESSION_BUDGET - 70
 

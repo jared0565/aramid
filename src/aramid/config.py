@@ -55,6 +55,7 @@ class Config:
     hooks: dict = field(default_factory=dict)
     shadow: dict = field(default_factory=dict)
     semgrep: dict = field(default_factory=dict)
+    update: dict = field(default_factory=dict)
 
 
 def stall_window_s(cfg: "Config") -> float:
@@ -299,6 +300,7 @@ def load_config(root: Path) -> Config:
         deps=merged.get("deps", {}),
         hooks=merged.get("hooks", {}),
         semgrep=merged.get("semgrep", {}),
+        update=merged.get("update", {}),
     )
 
 

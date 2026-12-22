@@ -48,6 +48,21 @@ The vendored OWASP semgrep ruleset ships inside the wheel; `aramid update-rules`
 its pinned source and install path (refreshing it is a re-vendor + rebuild, offline by
 design — not a runtime fetch).
 
+**Network.** The release check is the one kind of request the update notice
+adds. It never runs from a gate (`aramid check`, the git hooks), from
+`aramid status` or from the blocking session-start hook. The scheduled drain,
+the `aramid_version` tool and, as a session opens in an onboarded repo, a
+background session-start hook (at most once an hour) run it: they ask PyPI and
+GitHub, about aramid's own releases and nothing else, whether a newer release
+exists. The release check is separate from the network use aramid already had,
+for example the dependency audit at the push gate (pip-audit asks PyPI about
+each dependency), the drain's LLM review (it sends its evidence to a provider)
+and `aramid doctor --fix` (it downloads the pinned gitleaks). To switch the
+release check off, set `check = false` under `[update]` in
+`~/.aramid/config.toml`, or set the environment variable `ARAMID_UPDATE_CHECK=0`
+(it can only switch the check off). Neither switch changes aramid's other
+network use.
+
 ## Quickstart
 
 ```bash

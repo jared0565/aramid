@@ -34,6 +34,11 @@
           {
             "type": "command",
             "command": "python -P -m aramid agent-hook session-start"
+          },
+          {
+            "type": "command",
+            "command": "python -P -m aramid agent-hook release-check",
+            "async": true
           }
         ]
       }

@@ -258,7 +258,7 @@ territory. Don't mistake a clean `aramid check` for full security coverage.
 
 ## Commands
 
-MCP-capable agents reach the same loop as tools, via the `.mcp.json` entry `aramid init` registers (`python -P -m aramid.mcp`): `aramid_check`, `aramid_status`, `aramid_ledger_filter`, `aramid_resolvers`, `aramid_override`, `aramid_mark_not_a_secret`, `aramid_mark_rotated`, `aramid_ledger_resolve`, `aramid_handover_show`, `aramid_handover_write`, and `aramid_handover_done`. These tools run this repository's own code: `aramid_check` at `pre-push` or `all` runs the test suite in the working tree, files that no commit holds included, and `aramid_ledger_resolve` runs the committed tests with what is installed here (`node_modules`, a virtualenv). They are not a sandbox. They are for an agent that may run this repository's tests.
+MCP-capable agents reach the same loop as tools, via the `.mcp.json` entry `aramid init` registers (`python -P -m aramid.mcp`): `aramid_check`, `aramid_status`, `aramid_ledger_filter`, `aramid_resolvers`, `aramid_override`, `aramid_mark_not_a_secret`, `aramid_mark_rotated`, `aramid_ledger_resolve`, `aramid_handover_show`, `aramid_handover_write`, `aramid_handover_done`, and `aramid_version` (which aramid this server runs, which is installed, whether a newer release exists, and the one next step). These tools run this repository's own code: `aramid_check` at `pre-push` or `all` runs the test suite in the working tree, files that no commit holds included, and `aramid_ledger_resolve` runs the committed tests with what is installed here (`node_modules`, a virtualenv). They are not a sandbox. They are for an agent that may run this repository's tests.
 
 From a subdirectory, these commands work on the repository root -- its `aramid.toml` and its ledger -- and say so on stderr.
 
@@ -356,6 +356,17 @@ addressed to `aramid-agent`:
 Nothing else goes there. Fixes and changes reach you in a release. After
 upgrading, re-run `aramid init` to refresh this file and the aramid block in
 `CLAUDE.md` / `AGENTS.md`.
+
+## When a newer aramid exists
+
+A session that opens with `aramid: UPDATE AVAILABLE <version> (installed
+<version>)` is being told that a newer aramid release has been published,
+and that PyPI and aramid's GitHub release agree on its contents. Tell the
+operator, and never update aramid for them. Until aramid has an update
+command of its own, the operator updates it the way it was installed on
+this machine. The re-run of `aramid init` that the section above asks for
+after an upgrade is the operator's to do, or yours once you have asked
+them. `aramid status` shows the same on its `update:` line.
 
 ## About the full-history secrets scan
 

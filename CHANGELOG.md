@@ -12,6 +12,84 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+### Added
+- **aramid tells a session, and you, when a newer release exists.** It installs
+  nothing: you update as before, the way you installed it (for a pip install,
+  `pip install --upgrade aramid`), then `aramid init` in each repo. A new
+  session in an onboarded repo gets one line when a verified newer release
+  exists: `aramid: UPDATE AVAILABLE <version> (installed <version>). Tell the
+  operator; do not update for them.` When that line appears, the hook also
+  prints its output as JSON so that Claude Code shows the line to you directly
+  (as a `systemMessage`); in every other case the output stays plain text, as
+  before, and in a repo with nothing to say it is exactly what it was. Two
+  further lines can follow. When the record of the check is old or missing, the
+  session is told so and, where the repo's `.mcp.json` gives it aramid's tools,
+  asked to call `aramid_version` (it is not asked in a repo that has the
+  background hook below, which is checking already). When the record is old
+  (more than 6 hours) or missing and the last attempt failed, it is told in one
+  line that the check is failing and that `aramid status` says why, and is not
+  asked to call anything.
+- **`aramid status` has an `update:` line**: the newest release, or `none newer
+  than` your version, and how long ago it was checked, `not checked yet`, that
+  the check is switched off, that the build is not offered an update (a dev
+  build), or why the last attempt failed (could not read PyPI, PyPI listed no
+  releases, could not read GitHub, took too long). Two more lines say when a
+  newer release on PyPI is held back because GitHub's record of it does not
+  match, or has no matching GitHub release yet. `status` reads the record and
+  never asks the network.
+- **A `files:` line, and a session line, when this repo's aramid files differ
+  from what the installed aramid writes** (the `CLAUDE.md` and `AGENTS.md`
+  blocks, the agent hooks, the MCP entry, the git hook shims, `ARAMID.md`). The
+  line names a file that differs from what the installed aramid writes for it,
+  a block or an `ARAMID.md` edited by hand included. A file that is missing,
+  damaged, unreadable or unparseable, and a settings or MCP entry graded
+  `tampered`, stay `aramid doctor`'s to report. The session line asks the agent to
+  ask you before re-running `aramid init`; while an update is available, the
+  session line waits, but `aramid status` still shows the `files:` line.
+- **The twelfth MCP tool, `aramid_version`**: the version this server is
+  running, the version installed, the newest release, whether this repo's
+  aramid files differ, when and how the release was last checked, why a check
+  failed, and one next step (`nothing to do`, `ask the operator`, `ask the
+  operator before re-running aramid init`, to reconnect the server after an
+  upgrade, or to call the tool again in a minute while aramid is being replaced
+  on disk). It asks the network at most once a minute, and not at all when the
+  check is switched off or when the running server and the installed aramid
+  have different versions (it then says only what to do next). It installs
+  nothing.
+- **A background `SessionStart` hook** (`aramid agent-hook release-check`,
+  registered with `"async": true`) checks for a release as a session opens, at
+  most once an hour, shared with the scheduled drain, and prints a line only if
+  there is news. Existing repos get it after their next `aramid init`.
+
+### Changed
+
+- **A repo that this release has refreshed reads as `tampered` to an older
+  aramid.** An older aramid does not know the second hook or its `async` key.
+  `aramid status` there says `hooks tampered` and `aramid doctor` exits 2.
+  Machines that share a repo should upgrade aramid together before they re-run
+  `aramid init`. A repo an older aramid wrote reads as `stale` to this release,
+  and `aramid init` repairs it.
+- **An extra key on aramid's own hook entry is graded strictly.** It must match
+  the template in type and value, or the entry grades `tampered`.
+- **The release check is the one kind of request this release adds.** It
+  asks `pypi.org` and `api.github.com`, about aramid's own releases and nothing
+  else, over https, following no redirects, through the machine's proxy
+  settings. A release is offered only when PyPI and aramid's GitHub release
+  agree on the wheel's digest. Three things run it: the scheduled drain (at
+  most once an hour), the `aramid_version` tool, and the background hook above.
+  The record is only as fresh as the last of them to run, so a machine with no
+  scheduled drain learns of a release when the tool is called or a session
+  opens in a repo that has the hook. The release check never runs from a gate
+  (`aramid check`, the git hooks), from `aramid status` or from the blocking
+  session-start hook. It is separate from the network use aramid already had,
+  for example the dependency audit at the push gate (pip-audit asks PyPI), the
+  drain's LLM review (it calls its provider) and `aramid doctor --fix` (it
+  downloads the pinned gitleaks). The check is on by default. To switch the
+  release check off, set `check = false` under `[update]` in
+  `~/.aramid/config.toml`, or set `ARAMID_UPDATE_CHECK=0` (also `off`, `false`,
+  `no`). Both can only switch it off; a repository's own `aramid.toml` cannot
+  switch it either way. Neither changes aramid's other network use.
+
 ### Fixed
 
 - **A session start reads the ledger's event log once, not eight times.** The
@@ -20,7 +98,9 @@ to publish a tag that disagrees with it.
   with a long history. In a repo with 15,896 events a session start took a
   median of 1.83 s and now takes 0.88 s (seven runs each, measured
   2026-12-18), and it prints exactly what it printed before. A repo with a
-  short history gains little. Nothing `aramid init` writes changed.
+  short history gains little. This fix changes nothing `aramid init` writes.
+- **A session-start block printed while the ledger cannot be read now ends
+  with one line saying the open findings could not be read.**
 
 ## [0.21.9] — 2026-12-12
 

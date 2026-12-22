@@ -15,8 +15,8 @@ does not know (forward compatibility with newer harness configs), and on
 ANY internal error, exit 0 with no output. The block is built fully before
 a single print so a mid-build exception can never emit a half-rendered
 context. The git-hook gate beneath still enforces; this layer only informs.
-One exception to "nothing on error": a pending handover's lines are built
-before the posture block and still print when it raises (Ruling R2). Every
+Exceptions to "nothing on error": a pending handover's lines (Ruling R2) and
+the update lines are built first and print if the posture block raises. Every
 output goes through one encoding choke point (`_utf8_stdout` / `_emit`), so
 no text this module prints can make the print itself raise -- that once
 turned the fail-open catch into a silent hook on Windows (final review C1).
@@ -51,12 +51,18 @@ sitting in another command's arguments can match (`echo git commit
 quoted never does (`echo "git commit --no-verify"` is one token, not a
 `git` invocation at all).
 
-Budget: < 2 s. Reads only the local ledger, the config and, for
-session-start, the handover file (`.aramid/handover.json`, verified with
-the machine key `~/.aramid/handover.key`; capped at 1 MiB) -- no scans, no
-network. Git: one `rev-parse` to find the repo, and more only when an open
-drain finding names a commit or a handover is pending. Heavy imports stay
-inside functions so the non-matching paths stay cheap.
+`release-check` is the one event that may ask the network. It is registered
+as a background (`"async": true`) SessionStart hook beside the blocking one:
+it runs the release check (at most once an hour, given up after 15 s, never
+when switched off) and prints, as hookSpecificOutput.additionalContext, only
+the update lines that the record did not already give the blocking hook.
+
+Budget (session-start and pre-tool-use): < 2 s, no scans, no network. Reads the local ledger and the config;
+session-start also reads the handover file (`.aramid/handover.json`, under
+1 MiB, verified with `~/.aramid/handover.key`) and the release record, reads
+the fleet store and records in it which notices it showed, and compares this
+repo's aramid files with what this aramid writes. Git: one `rev-parse` for the
+repo, up to two for its hooks directory, more for a drain finding or handover.
 """
 from pathlib import Path
 
@@ -68,6 +74,8 @@ def cmd_agent_hook(event: str, root: Path | None = None) -> int:
             return _session_start(root)
         if event == "pre-tool-use":
             return _pre_tool_use(root)
+        if event == "release-check":
+            return _release_check(root)
         return 0
     except Exception:
         return 0
@@ -114,8 +122,100 @@ def _session_start(root: Path | None) -> int:
     repo = gitutil.armed_root(root)
     if repo is None:
         return 0
-    _emit(_session_context(repo, git_missing=gitutil.git_not_found()))
+    _emit(_session_output(repo, git_missing=gitutil.git_not_found()))
     return 0
+
+
+# Claude Code's limit on a hook's output. The whole JSON text is held within
+# it, so nothing here depends on whether the harness counts the raw output or
+# each field.
+_HOOK_OUTPUT_LIMIT = 10_000
+
+
+def _session_output(repo: Path, *, git_missing: bool) -> str:
+    """What the blocking hook prints. The plain block, unless `update_lines`
+    produced an UPDATE AVAILABLE line: then one JSON object, that line as the
+    person's `systemMessage` and the whole block as the session's context.
+
+    Everything the block is made of is gathered once: a re-render reads no
+    file and shows a ledger-part line (a fleet notice, recorded as shown when
+    it was first built) the same as the first rendering did. JSON writes each
+    quotation mark, backslash and line break as two characters, so a block
+    inside its own budget can come out too long. The text is measured as it
+    will be printed, its final line break counted as two characters (a
+    Windows stream writes it as two bytes); when it is over, the block is
+    rendered again with the budget set to the length of the block just
+    rendered minus the excess, which shortens the handover's share and nothing
+    else, at most three times. If it still does not fit, the plain block (the
+    first rendering) goes out and the person does not see the line this
+    session. Nothing here may fail the hook."""
+    gathered = _gather_session(repo)
+    plain, line = _render_session(gathered, git_missing, _SESSION_BUDGET)
+    if line is None:
+        return plain
+    try:
+        import json
+        block = plain
+        # One bound holds the limit: the first rendering and three re-renders.
+        # After the fourth measurement one more block is rendered and not used;
+        # rendering is pure, and a second bound to save it would state the same
+        # limit twice.
+        for _attempt in range(4):
+            text = json.dumps({"systemMessage": line,
+                               "hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                      "additionalContext": block}},
+                              ensure_ascii=False)
+            excess = len(text) + 2 - _HOOK_OUTPUT_LIMIT
+            if excess <= 0:
+                return text + "\n"
+            block = _render_session(gathered, git_missing, len(block) - excess)[0]
+    except Exception:
+        return plain    # the person misses one line; the session still gets the block
+    return plain
+
+
+# A background hook's process is nobody's to end: if it hangs somewhere the
+# check's own 15-second limit does not reach (the store, git), this ends it.
+RELEASE_CHECK_LIMIT_S = 30
+
+
+def _release_check(root: Path | None) -> int:
+    """The background SessionStart hook (`"async": true`): look for a release,
+    and hand the session any update line that the blocking hook, which only
+    reads the record, could not have had. Prints nothing when there is none.
+
+    The timer that ends the process is cancelled on every way out: left
+    armed, it would end whatever process called this 30 seconds later with
+    exit code 0 (a test run included, which would then look like a pass)."""
+    import json
+    import os
+    import threading
+    import time
+    timer = threading.Timer(RELEASE_CHECK_LIMIT_S, os._exit, (0,))
+    timer.daemon = True
+    timer.start()
+    try:
+        from aramid import gitutil
+        repo = gitutil.armed_root(root)
+        if repo is None:
+            return 0
+        import aramid
+        from aramid import release_check, update_lines
+
+        def lines() -> list[str]:
+            return update_lines.session_lines(repo, installed=aramid.__version__,
+                                              now=time.time(), background=True)
+
+        before = lines()
+        release_check.refresh(min_interval_s=release_check.AUTO_INTERVAL_S, now=time.time())
+        new = [ln for ln in lines() if ln not in before]
+        if new:
+            _emit(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": "\n".join(new)}}) + "\n")
+        return 0
+    finally:
+        timer.cancel()
 
 
 # Round 341: a repo found without git (`gitutil.armed_root`) says so, once,
@@ -232,6 +332,12 @@ _MIN_EXCERPT = 500
 _BODY_PREFIX = "aramid: | "
 _TRUNCATED = _BODY_PREFIX + "... (truncated; 'aramid handover show' prints all of it)"
 
+# The ledger part when the ledger could not be read and the block is printed
+# anyway: a block with no findings line and nothing saying why reads as "no
+# open findings". Fixed text: nothing from the exception reaches the session.
+_LEDGER_UNREAD = ("aramid: the open findings could NOT be read, so none are shown here"
+                  " -- run: aramid status")
+
 # The two posture lines that need no ledger. They lead the block, so no
 # handover can push the gate banner out of what the agent is shown.
 _FIXED = (
@@ -325,25 +431,67 @@ def _handover_lines(repo: Path, now) -> list[str]:
 
 
 def _session_context(repo: Path, *, git_missing: bool = False) -> str:
+    return _session_parts(repo, git_missing=git_missing)[0]
+
+
+def _session_parts(repo: Path, *, git_missing: bool = False,
+                   budget: int | None = None) -> tuple[str, str | None]:
+    """The block, built to fit `budget` (default `_SESSION_BUDGET`, read when
+    called: a test patches the module's value), and the UPDATE AVAILABLE line
+    when `update_lines` returned one."""
+    return _render_session(_gather_session(repo), git_missing,
+                           _SESSION_BUDGET if budget is None else budget)
+
+
+def _gather_session(repo: Path) -> tuple[list[str], list[str], str, str | None]:
+    """Everything the block is made of, obtained once per hook run: the
+    handover's lines, the update lines, the ledger part, and the UPDATE
+    AVAILABLE line. That line is taken from the values `update_lines`
+    returned, never found by searching the block, which also holds text a
+    store file supplied."""
+    import time
     from datetime import datetime, timezone
 
     # Ruling R2: the handover is computed BEFORE the ledger is opened, and it
     # is still printed when the rest of the block raises (a locked or corrupt
     # ledger after a crash is exactly when a handover matters).
     handover_lines = _handover_lines(repo, datetime.now(timezone.utc))
+    # The update lines need no ledger either, so they too are built before it
+    # is opened and outlive a ledger that cannot be read; a failure of their
+    # own costs only them.
+    update = None
+    try:
+        import aramid
+        from aramid import agent_settings, update_lines
+        # Settings graded `ok` hold the background check, which is asking
+        # already; then the session is not asked to call the tool.
+        background = agent_settings.settings_state(repo) == "ok"
+        updates = update_lines.session_lines(repo, installed=aramid.__version__,
+                                             now=time.time(), background=background)
+        update = next((ln for ln in updates if ln.startswith(update_lines.UPDATE_AVAILABLE)), None)
+    except Exception:
+        updates = []
     try:
         posture = _posture_context(repo)
     except Exception:
-        if not handover_lines:
+        if not handover_lines and not updates:
             raise
-        posture = ""
+        posture = _LEDGER_UNREAD + "\n"
+    return handover_lines, updates, posture, update
+
+
+def _render_session(gathered: tuple[list[str], list[str], str, str | None],
+                    git_missing: bool, budget: int) -> tuple[str, str | None]:
+    """The pure part: the block from what was gathered, the handover cut to
+    what `budget` leaves. It touches no file and can be run again."""
+    handover_lines, updates, posture, update = gathered
     # Round 342: the fixed lines lead (round 341's no-git line ahead of the
-    # banner it qualifies), then the handover, cut so the whole block fits
-    # `_SESSION_BUDGET`, then the ledger's lines.
-    lead = [*([_NO_GIT] if git_missing else []), *_FIXED]
-    room = _SESSION_BUDGET - sum(len(ln) + 1 for ln in lead) - len(posture)
+    # banner it qualifies), then the update lines, then the handover, cut so
+    # the whole block fits the budget, then the ledger's lines.
+    lead = [*([_NO_GIT] if git_missing else []), *_FIXED, *updates]
+    room = budget - sum(len(ln) + 1 for ln in lead) - len(posture)
     shown = _fit_handover(handover_lines, room)
-    return "".join(ln + "\n" for ln in [*lead, *shown]) + posture
+    return "".join(ln + "\n" for ln in [*lead, *shown]) + posture, update
 
 
 def _posture_context(repo: Path) -> str:

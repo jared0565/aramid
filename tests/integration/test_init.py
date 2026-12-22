@@ -960,7 +960,8 @@ def test_init_registers_session_start_hook_idempotently(tmp_path, monkeypatch):
     p = r / ".claude" / "settings.json"
     data = json.loads(p.read_text(encoding="utf-8"))
     cmds = [h["command"] for e in data["hooks"]["SessionStart"] for h in e["hooks"]]
-    assert cmds == [agent_settings.SESSION_START_COMMAND]
+    assert cmds == [agent_settings.SESSION_START_COMMAND,
+                    agent_settings.RELEASE_CHECK_COMMAND]
     first = p.read_bytes()
 
     assert init.cmd_init(r) == 0

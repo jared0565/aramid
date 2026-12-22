@@ -198,6 +198,26 @@ def _isolated_fleet_store(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_release_check_network(monkeypatch):
+    """No test reaches PyPI or GitHub. The environment variable switches the
+    check off in this process and in every child (a child inherits it). The
+    patched opener covers this process only, for a test that switches the
+    check back on. The check swallows a fetch that raises, by design, so the
+    raise below proves nothing: the attempt is counted and asserted after
+    the test."""
+    from aramid import release_fetch
+    attempts = []
+
+    def _refuse(*a, **k):
+        attempts.append(1)
+        raise AssertionError("a test tried to reach the network through release_fetch")
+    monkeypatch.setenv("ARAMID_UPDATE_CHECK", "0")
+    monkeypatch.setattr(release_fetch, "_opener", _refuse)
+    yield
+    assert not attempts, "a test tried to reach the network through release_fetch"
+
+
+@pytest.fixture(autouse=True)
 def _isolated_handover_key(tmp_path, monkeypatch):
     """Keep the session-handover signing key (`handover.key_path()`) off the
     real `~/.aramid`. A test that created or rotated the real key would make

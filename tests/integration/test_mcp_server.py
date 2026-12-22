@@ -112,7 +112,8 @@ def test_tools_list_names(client):
         "aramid_check", "aramid_status", "aramid_ledger_filter",
         "aramid_resolvers", "aramid_override", "aramid_mark_not_a_secret",
         "aramid_mark_rotated", "aramid_ledger_resolve",
-        "aramid_handover_show", "aramid_handover_write", "aramid_handover_done"]
+        "aramid_handover_show", "aramid_handover_write", "aramid_handover_done",
+        "aramid_version"]
 
 
 def test_status_call_end_to_end(client):
