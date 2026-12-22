@@ -11,7 +11,7 @@ name = "aramid"
 # missing`, i.e. publishing would have produced a package page with no
 # description at all. Sourced from README.md and LICENSE rather than written
 # fresh, so the page and the repo cannot drift into saying different things.
-description = "A deterministic, offline security and quality gate for git hooks -- gitleaks, semgrep, ruff/eslint, pip-audit and your own suite, at pre-commit and pre-push."
+description = "A deterministic security and quality gate for git hooks -- gitleaks, semgrep, ruff/eslint, pip-audit and your own suite, at pre-commit and pre-push."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
