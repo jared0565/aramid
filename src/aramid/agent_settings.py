@@ -82,11 +82,14 @@ def _hook_extras(command) -> dict:
 
 
 def _template_entry(event: str) -> dict:
+    commands = TEMPLATE_COMMANDS.get(event)
+    if not commands:
+        raise ValueError(f"aramid writes no hook for the event {event!r}")
     entry: dict = {}
     if event == "PreToolUse":
         entry["matcher"] = PRE_TOOL_USE_MATCHER
     entry["hooks"] = [{"type": "command", "command": c, **_hook_extras(c)}
-                      for c in TEMPLATE_COMMANDS[event]]
+                      for c in commands]
     return entry
 
 

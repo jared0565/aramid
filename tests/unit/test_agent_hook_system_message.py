@@ -198,3 +198,33 @@ def test_the_final_line_break_counts_as_two_characters(onboarded_repo, monkeypat
     monkeypatch.setattr(agent_hook, "_HOOK_OUTPUT_LIMIT", n + 2)
     assert agent_hook.cmd_agent_hook("session-start", onboarded_repo) == 0
     assert capsys.readouterr().out == raw
+
+
+def _scripted_render(monkeypatch, blocks):
+    """Replace the gathering and the rendering: each render call returns the
+    next block with a real UPDATE AVAILABLE line, and the calls are recorded."""
+    line = f"{update_lines.UPDATE_AVAILABLE}9.9.9 (installed 0.0.1)."
+    calls = []
+
+    def render(gathered, git_missing, budget):
+        calls.append(budget)
+        return blocks[len(calls) - 1], line
+    monkeypatch.setattr(agent_hook, "_gather_session", lambda repo: object())
+    monkeypatch.setattr(agent_hook, "_render_session", render)
+    return calls
+
+
+OVER = ['"' * 9000 + str(n) for n in range(5)]     # as JSON each is far over the limit
+FITS = "short block"
+
+
+def test_a_block_that_fits_on_the_fourth_measurement_goes_out_as_json(onboarded_repo, monkeypatch):
+    calls = _scripted_render(monkeypatch, [OVER[0], OVER[1], OVER[2], FITS])
+    out = json.loads(agent_hook._session_output(onboarded_repo, git_missing=False))
+    assert out["hookSpecificOutput"]["additionalContext"] == FITS
+    assert len(calls) == 4                            # the first rendering and three re-renders
+
+
+def test_a_block_that_would_fit_only_on_a_fifth_measurement_goes_out_plain(onboarded_repo, monkeypatch):
+    _scripted_render(monkeypatch, [*OVER[:4], FITS])
+    assert agent_hook._session_output(onboarded_repo, git_missing=False) == OVER[0]

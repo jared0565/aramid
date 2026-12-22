@@ -156,7 +156,11 @@ def _session_output(repo: Path, *, git_missing: bool) -> str:
     try:
         import json
         block = plain
-        for renders in range(4):
+        # One bound holds the limit: the first rendering and three re-renders.
+        # After the fourth measurement one more block is rendered and not used;
+        # rendering is pure, and a second bound to save it would state the same
+        # limit twice.
+        for _attempt in range(4):
             text = json.dumps({"systemMessage": line,
                                "hookSpecificOutput": {"hookEventName": "SessionStart",
                                                       "additionalContext": block}},
@@ -164,8 +168,7 @@ def _session_output(repo: Path, *, git_missing: bool) -> str:
             excess = len(text) + 2 - _HOOK_OUTPUT_LIMIT
             if excess <= 0:
                 return text + "\n"
-            if renders < 3:
-                block, _ = _render_session(gathered, git_missing, len(block) - excess)
+            block = _render_session(gathered, git_missing, len(block) - excess)[0]
     except Exception:
         return plain    # the person misses one line; the session still gets the block
     return plain

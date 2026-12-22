@@ -476,3 +476,8 @@ def test_agent_interpreter_lines_cannot_import_aramid(monkeypatch):
         f" error at every session start; `pip install aramid` into that"
         f" interpreter or fix PATH",
     ]
+
+
+def test_an_event_the_template_has_no_hook_for_is_refused():
+    with pytest.raises(ValueError, match="NoSuchEvent"):
+        agent_settings._template_entry("NoSuchEvent")
