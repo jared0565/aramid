@@ -335,3 +335,16 @@ def test_the_room_left_for_the_handover_counts_the_posture_in_units(tmp_path, mo
 
     assert _measured(out) <= ah._SESSION_BUDGET
     assert TRUNCATED in out.splitlines() and _shown(out) != []
+
+
+def test_the_room_left_for_the_handover_counts_the_lead_lines_in_units(tmp_path, monkeypatch):
+    from aramid import update_lines
+    r = _repo(tmp_path)
+    handover.write(r, _body(7900, 40) * 2)
+    monkeypatch.setattr(update_lines, "session_lines",
+                        lambda *a, **k: ["aramid: " + EMOJI * 300])
+
+    out = ah._session_context(r)
+
+    assert _measured(out) <= ah._SESSION_BUDGET
+    assert TRUNCATED in out.splitlines() and _shown(out) != []

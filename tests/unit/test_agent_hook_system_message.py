@@ -200,10 +200,11 @@ def test_the_final_line_break_counts_as_two_characters(onboarded_repo, monkeypat
     assert capsys.readouterr().out == raw
 
 
-def _scripted_render(monkeypatch, blocks):
+def _scripted_render(monkeypatch, blocks, line=None):
     """Replace the gathering and the rendering: each render call returns the
-    next block with a real UPDATE AVAILABLE line, and the calls are recorded."""
-    line = f"{update_lines.UPDATE_AVAILABLE}9.9.9 (installed 0.0.1)."
+    next block with a real UPDATE AVAILABLE line (or `line`), and the calls
+    are recorded."""
+    line = line or f"{update_lines.UPDATE_AVAILABLE}9.9.9 (installed 0.0.1)."
     calls = []
 
     def render(gathered, git_missing, budget):
@@ -264,9 +265,11 @@ def test_the_output_limit_counts_an_emoji_as_two(tmp_path, monkeypatch, capsys):
 
 def test_the_second_rendering_gets_the_first_blocks_units_less_the_excess(onboarded_repo, monkeypatch):
     first = EMOJI * 100 + '"' * 9000
-    calls = _scripted_render(monkeypatch, [first, FITS])
+    # Emoji in the line too: it is in the JSON and not in the block, so two
+    # lengths both counted in characters do not cancel.
+    line = f"{update_lines.UPDATE_AVAILABLE}9.9.9 " + EMOJI * 50
+    calls = _scripted_render(monkeypatch, [first, FITS], line)
     agent_hook._session_output(onboarded_repo, git_missing=False)
-    line = f"{update_lines.UPDATE_AVAILABLE}9.9.9 (installed 0.0.1)."
     excess = _measured(_as_json(line, first)) + 2 - 10_000
     assert excess > 0
     assert calls[1] == _measured(first) - excess

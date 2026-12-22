@@ -101,10 +101,11 @@ to publish a tag that disagrees with it.
   short history gains little. This fix changes nothing `aramid init` writes.
 - **A session-start block printed while the ledger cannot be read now ends
   with one line saying the open findings could not be read.**
-- **A handover with many emoji no longer overruns the session-start limit.**
-  It made the session-start output longer than Claude Code's 10,000-character
-  limit, which then replaces the output with a short preview. Such a character
-  now counts as two, so the handover is cut to fit.
+- **A handover with many emoji is now cut to fit the session-start limit.**
+  Claude Code replaces a hook's output over 10,000 characters with a short
+  preview. Its documentation does not say how it counts an emoji. aramid
+  counted one and now counts two, as JavaScript does, so a handover full of
+  them stays within the limit by either count.
 
 ## [0.21.9] — 2026-12-12
 
