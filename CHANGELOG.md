@@ -12,6 +12,14 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.22.0] — 2026-12-23
+
+No dependency changed. `aramid init` now writes a second session-start hook
+in `.claude/settings.json` and a new section in `ARAMID.md`, so re-run
+`aramid init` in each repo to pick them up. If machines share a repo, upgrade
+aramid on all of them first (see Changed). Anything measured against an older
+version is a lead, not a fact.
+
 ### Added
 - **aramid tells a session, and you, when a newer release exists.** It installs
   nothing: you update as before, the way you installed it (for a pip install,
@@ -7916,7 +7924,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.21.9...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/jared0565/aramid/releases/tag/v0.22.0
 [0.21.9]: https://github.com/jared0565/aramid/releases/tag/v0.21.9
 [0.21.8]: https://github.com/jared0565/aramid/releases/tag/v0.21.8
 [0.21.7]: https://github.com/jared0565/aramid/releases/tag/v0.21.7
