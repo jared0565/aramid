@@ -65,22 +65,25 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
 PREFIX = "semgrep-mcp-watch:"
-# The four advisories against mcp 1.29.0 (GHSA-5h93-6whr-6q8j, -84m7-p3x7-pcfv,
-# -rwrf-2pqf-9j8j, -w4fh-qvv9-3v23; OSV, read 2026-11-01): each is fixed in
-# 1.30.0 on the 1.x line and in 2.2.0 on the 2.x line, and 2.0.0 and 2.1.0 carry
-# all four again. A version clears them only outside both ranges, so a semgrep
-# that admits nothing but mcp 2.0-2.1 is still blocked.
+# The five advisories against mcp 1.29.0 (GHSA-5h93-6whr-6q8j, -84m7-p3x7-pcfv,
+# -qx49-fqc8-xw99, -rwrf-2pqf-9j8j, -w4fh-qvv9-3v23; OSV, read 2026-12-23): each
+# is fixed in 1.30.0 on the 1.x line and in 2.2.0 on the 2.x line, and 2.0.0 and
+# 2.1.0 carry all five again. A version clears them only outside both ranges, so
+# a semgrep that admits nothing but mcp 2.0-2.1 is still blocked.
 MCP_AFFECTED = ((None, Version("1.30.0")), (Version("2.0.0"), Version("2.2.0")))
-# The advisory against wcmatch (GHSA-53pm-wgxf-c6qf / CVE-2026-132276:
-# polynomial-time matching of a name against a multi-star pattern, default
-# flags; affected from 0, fixed in 11.2; OSV, read 2026-11-22). semgrep 1.186.0
-# requires `wcmatch~=8.3`, which admits nothing past 8.x.
-WCMATCH_AFFECTED = ((None, Version("11.2")),)
+# The two advisories against wcmatch, both polynomial-time matching and both
+# affecting every version from 0 (OSV, read 2026-12-23): GHSA-53pm-wgxf-c6qf /
+# CVE-2026-132276 (a name against a multi-star pattern) is fixed in 11.2, and
+# GHSA-5fhc-4v76-7q52 / CVE-2026-141598 (GLOBSTAR with three or more `**`) only
+# in 13.0, so nothing before 13.0 is clear of both. semgrep 1.190.0 requires
+# `wcmatch~=8.3`, which admits nothing past 8.x. A new advisory against either
+# package means re-reading its range here: nothing in this script reads OSV.
+WCMATCH_AFFECTED = ((None, Version("13.0")),)
 # package -> (the Requires-Dist names that must ALL admit a fixed version,
 #             affected ranges, how the ranges read in a message)
 WATCHED = {
     "mcp": (("mcp",), MCP_AFFECTED, "<1.30.0 or >=2.0.0,<2.2.0"),
-    "wcmatch": (("wcmatch",), WCMATCH_AFFECTED, "<11.2"),
+    "wcmatch": (("wcmatch",), WCMATCH_AFFECTED, "<13.0"),
 }
 ROOT = Path(__file__).resolve().parents[2]
 PYPI = "https://pypi.org"

@@ -41,7 +41,7 @@ PYPROJECT = '[project]\nname = "x"\ndependencies = ["click>=8", "semgrep>=1.137,
 WHEELS = ("semgrep-{v}-py3-none-manylinux_2_34_x86_64.whl",
           "semgrep-{v}-py3-none-win_amd64.whl")
 WCMATCH = "wcmatch~=8.3"
-WCMATCH_VERSIONS = ("8.3", "8.5.2", "11.1", "11.2")
+WCMATCH_VERSIONS = ("8.3", "8.5.2", "11.2", "12.0.4", "13.0")
 
 
 def _snapshot(mcp_line="mcp==1.29.0", version="1.183.0",
@@ -198,42 +198,45 @@ def test_one_package_that_cannot_tell_does_not_hide_the_others_verdict(tmp_path)
     line is NOT such a case: it could name either package, so it leaves both
     unable to tell.)"""
     r, out = _run(tmp_path, _snapshot("mcp>=1.29", mcp_versions=(),
-                                      wcmatch_line="wcmatch>=11.2", version="1.190.0"))
+                                      wcmatch_line="wcmatch>=13.0", version="1.190.0"))
 
     _verdict(r, out, 2)
     assert "could not tell for mcp" in out
-    assert "allows wcmatch 11.2" in out
+    assert "allows wcmatch 13.0" in out
 
 
 # -- wcmatch: one line -----------------------------------------------------------
-# GHSA-53pm-wgxf-c6qf / CVE-2026-132276 (polynomial-time matching of a name
-# against a multi-star pattern, default flags) is fixed in 11.2 and affects
-# everything before it (OSV, read 2026-11-22). semgrep 1.186.0 requires
-# `wcmatch~=8.3`, which admits nothing past 8.x.
+# Two advisories, both polynomial-time matching, each affecting everything
+# before its fix (OSV, read 2026-12-23): GHSA-53pm-wgxf-c6qf / CVE-2026-132276
+# is fixed in 11.2, GHSA-5fhc-4v76-7q52 / CVE-2026-141598 only in 13.0. A
+# version is clear of both from 13.0. semgrep 1.190.0 requires `wcmatch~=8.3`,
+# which admits nothing past 8.x.
 
 def test_the_wcmatch_pin_semgrep_ships_today_is_still_blocked(tmp_path):
-    """What 1.186.0 says (read from PyPI 2026-11-22)."""
-    r, out = _run(tmp_path, _snapshot(version="1.186.0"))
+    """What 1.190.0 says in every wheel (read from PyPI 2026-12-23)."""
+    r, out = _run(tmp_path, _snapshot(version="1.190.0"))
 
     _verdict(r, out, 0)
     assert "still requires `wcmatch~=8.3`" in out   # the line that blocks
-    assert "every wcmatch it allows is affected (<11.2)" in out
+    assert "every wcmatch it allows is affected (<13.0)" in out
 
 
-def test_a_wcmatch_range_that_stops_at_11_1_is_still_blocked(tmp_path):
-    """11.1 is the last affected release. 11.2 is listed and the range stops
-    just short of it, so a threshold set one release too low passes it."""
-    r, out = _run(tmp_path, _snapshot(wcmatch_line="wcmatch>=11,<11.2", version="1.190.0"))
+def test_a_wcmatch_range_that_clears_only_the_first_advisory_is_still_blocked(tmp_path):
+    """11.2 to 12.0.4 are clear of CVE-2026-132276 and still carry
+    CVE-2026-141598. 12.0.4 is the last affected release: 13.0 is listed and
+    the range stops just short of it, so a threshold set one release too low
+    fails here."""
+    r, out = _run(tmp_path, _snapshot(wcmatch_line="wcmatch>=11.2,<13.0", version="1.190.0"))
 
     _verdict(r, out, 0)
     assert "every wcmatch it allows is affected" in out
 
 
 def test_a_wcmatch_range_past_the_fix_unblocks(tmp_path):
-    r, out = _run(tmp_path, _snapshot(wcmatch_line="wcmatch>=11.2", version="1.190.0"))
+    r, out = _run(tmp_path, _snapshot(wcmatch_line="wcmatch>=13.0", version="1.190.0"))
 
     _verdict(r, out, 1)
-    assert "allows wcmatch 11.2" in out
+    assert "allows wcmatch 13.0" in out
     assert "semgrep>=1.190.0" in out
     assert "still requires `mcp==1.29.0`" in out    # the others are reported too
 
