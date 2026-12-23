@@ -256,3 +256,95 @@ def test_an_unverified_handover_line_is_never_cut(tmp_path, monkeypatch):
     assert lines[:2] == [GATED, TOOL]
     assert lines[2].startswith("aramid: a handover file is present but unreadable (")
     assert TRUNCATED not in lines
+
+
+# ------------------------------- the limit is counted in UTF-16 code units --
+
+EMOJI = chr(0x1F600)                                   # one character, two units
+
+
+def _measured(text):
+    """UTF-16 code units, counted without the code under test."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+@pytest.mark.parametrize("text, units", [
+    ("", 0), ("a", 1), (chr(0xFFFF), 1), (chr(0x10000), 2), (chr(0xD800), 1),
+    ("a" + EMOJI + chr(0xFFFF) + chr(0xD800) + "b", 6),
+], ids=["empty", "ascii", "last-one-unit", "first-two-unit", "lone-surrogate", "mixed"])
+def test_units_counts_as_utf16_does(text, units):
+    assert ah._units(text) == units == _measured(text)
+
+
+def test_cut_keeps_whole_characters_within_the_units():
+    text = "ab" + EMOJI                                # four units
+    assert ah._cut(text, 4) == text
+    assert ah._cut("abc", 2) == "ab"
+    assert ah._cut(text, 3) == "ab"                    # one unit left: the two-unit one stays out
+    assert ah._cut(EMOJI + "a", 1) == ""               # nothing after it is taken instead
+    assert ah._cut(text, 0) == ""
+
+
+def test_a_handover_of_emoji_keeps_the_whole_block_within_the_budget(tmp_path):
+    r = _repo(tmp_path)
+    body = ((EMOJI * 39 + "\n") * 200)[:7900]
+    handover.write(r, body)
+
+    out = ah._session_context(r)
+
+    assert ah._SESSION_BUDGET - 70 < _measured(out) <= ah._SESSION_BUDGET
+    lines = out.splitlines()
+    assert lines[:2] == [GATED, TOOL]
+    assert lines[-1].startswith("aramid: commands: aramid check --staged")
+    assert TRUNCATED in lines
+    real = body.rstrip("\n").split("\n")
+    shown = _shown(out)
+    assert shown[:-1] == real[:len(shown) - 1]
+    assert real[len(shown) - 1].startswith(shown[-1])
+
+
+E1 = PREFIX + EMOJI * 600                              # 610 characters, 1210 units
+
+
+def test_a_cut_inside_a_two_unit_character_leaves_it_out():
+    out = ah._fit_handover([HEAD, E1], _room(612))     # 611 units for the body
+    assert out == [HEAD, PREFIX + EMOJI * 300, TRUNCATED]
+
+
+def test_lines_that_fit_by_characters_but_not_by_units_are_cut():
+    lines = [HEAD, E1]
+    room = _size(lines)                                # counted in characters
+    left = room - (len(HEAD) + 1) - (len(TRUNCATED) + 1)
+    assert left >= ah._MIN_EXCERPT
+    assert ah._fit_handover(lines, room) == [
+        HEAD, PREFIX + EMOJI * ((left - 1 - len(PREFIX)) // 2), TRUNCATED]
+
+
+def test_the_header_is_measured_in_units_too():
+    head = "aramid: position now: " + EMOJI * 20
+    out = ah._fit_handover([head, B1, B2], _measured(head) + 1 + len(TRUNCATED) + 1 + 600)
+    assert out == [head, B1[:599], TRUNCATED]
+
+
+def test_the_room_left_for_the_handover_counts_the_posture_in_units(tmp_path, monkeypatch):
+    r = _repo(tmp_path)
+    handover.write(r, _body(7900, 40) * 2)
+    monkeypatch.setattr(ah, "_posture_context", lambda *a, **k: "aramid: " + EMOJI * 300 + "\n")
+
+    out = ah._session_context(r)
+
+    assert _measured(out) <= ah._SESSION_BUDGET
+    assert TRUNCATED in out.splitlines() and _shown(out) != []
+
+
+def test_the_room_left_for_the_handover_counts_the_lead_lines_in_units(tmp_path, monkeypatch):
+    from aramid import update_lines
+    r = _repo(tmp_path)
+    handover.write(r, _body(7900, 40) * 2)
+    monkeypatch.setattr(update_lines, "session_lines",
+                        lambda *a, **k: ["aramid: " + EMOJI * 300])
+
+    out = ah._session_context(r)
+
+    assert _measured(out) <= ah._SESSION_BUDGET
+    assert TRUNCATED in out.splitlines() and _shown(out) != []

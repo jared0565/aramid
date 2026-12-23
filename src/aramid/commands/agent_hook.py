@@ -128,8 +128,28 @@ def _session_start(root: Path | None) -> int:
 
 # Claude Code's limit on a hook's output. The whole JSON text is held within
 # it, so nothing here depends on whether the harness counts the raw output or
-# each field.
+# each field. It is compared with `_units`.
 _HOOK_OUTPUT_LIMIT = 10_000
+
+
+def _units(text: str) -> int:
+    """The length of `text` in UTF-16 code units. The harness's output limit
+    is documented in characters, how they are counted is not, and JavaScript,
+    which the harness is written in, counts these units: two for a character
+    above U+FFFF. The count is never below Python's `len`, so holding to it is
+    safe either way."""
+    return len(text) + sum(1 for c in text if ord(c) > 0xFFFF)
+
+
+def _cut(text: str, units: int) -> str:
+    """The longest start of `text` of at most `units` UTF-16 code units,
+    never splitting a character."""
+    used = 0
+    for i, c in enumerate(text):
+        used += _units(c)
+        if used > units:
+            return text[:i]
+    return text
 
 
 def _session_output(repo: Path, *, git_missing: bool) -> str:
@@ -142,9 +162,9 @@ def _session_output(repo: Path, *, git_missing: bool) -> str:
     it was first built) the same as the first rendering did. JSON writes each
     quotation mark, backslash and line break as two characters, so a block
     inside its own budget can come out too long. The text is measured as it
-    will be printed, its final line break counted as two characters (a
+    will be printed, in `_units`, its final line break counted as two (a
     Windows stream writes it as two bytes); when it is over, the block is
-    rendered again with the budget set to the length of the block just
+    rendered again with the budget set to the units of the block just
     rendered minus the excess, which shortens the handover's share and nothing
     else, at most three times. If it still does not fit, the plain block (the
     first rendering) goes out and the person does not see the line this
@@ -165,10 +185,10 @@ def _session_output(repo: Path, *, git_missing: bool) -> str:
                                "hookSpecificOutput": {"hookEventName": "SessionStart",
                                                       "additionalContext": block}},
                               ensure_ascii=False)
-            excess = len(text) + 2 - _HOOK_OUTPUT_LIMIT
+            excess = _units(text) + 2 - _HOOK_OUTPUT_LIMIT
             if excess <= 0:
                 return text + "\n"
-            block = _render_session(gathered, git_missing, len(block) - excess)[0]
+            block = _render_session(gathered, git_missing, _units(block) - excess)[0]
     except Exception:
         return plain    # the person misses one line; the session still gets the block
     return plain
@@ -325,8 +345,9 @@ _HANDOVER_CAP = 8000
 # posture lines follow: a 7,900-character body in 40-character lines made a
 # 10,731-character block, past Claude Code's 10,000-character hook output
 # limit. So the WHOLE block is held to `_SESSION_BUDGET`, a margin under that
-# limit, by cutting the handover; with less than `_MIN_EXCERPT` characters
-# left for its body, only the pointer to `aramid handover show` is printed.
+# limit, by cutting the handover; with less than `_MIN_EXCERPT` units
+# (`_units`) left for its body, only the pointer to `aramid handover show` is
+# printed.
 _SESSION_BUDGET = 9500
 _MIN_EXCERPT = 500
 _BODY_PREFIX = "aramid: | "
@@ -354,25 +375,25 @@ _FIXED = (
 
 def _fit_handover(lines: list[str], room: int) -> list[str]:
     """A verified handover's lines (header, body, maybe the truncated line)
-    cut to `room` characters, each line counted with its newline: the header,
-    as much of the body as fits -- whole lines, the last maybe cut -- and the
-    truncated line. A single line (none, unverified, unreadable, a failed
+    cut to `room` UTF-16 code units, each line counted with its newline: the
+    header, as much of the body as fits -- whole lines, the last maybe cut --
+    and the truncated line. A single line (none, unverified, unreadable, a failed
     check) is fixed text and is never cut.
 
     A body already capped ends with the truncated line; the cut never reaches
     it, since the room it is checked against is the room the truncated line
     is reserved out of, so one truncated line ends the result either way."""
-    if len(lines) < 2 or sum(len(ln) + 1 for ln in lines) <= room:
+    if len(lines) < 2 or sum(_units(ln) + 1 for ln in lines) <= room:
         return lines
     # The header is every line before the first body line: the PENDING line
     # and, since round 337, the measured position under it. Never cut.
     n = next((i for i, ln in enumerate(lines) if ln.startswith(_BODY_PREFIX)), len(lines))
     head = lines[:n]
-    left = room - sum(len(ln) + 1 for ln in head) - (len(_TRUNCATED) + 1)
+    left = room - sum(_units(ln) + 1 for ln in head) - (_units(_TRUNCATED) + 1)
     kept: list[str] = []
     if left >= _MIN_EXCERPT:
-        # The body's first `left` characters, a newline counted per line.
-        kept = "\n".join(lines[n:])[:left - 1].split("\n")
+        # The body's first `left` units, a newline counted per line.
+        kept = _cut("\n".join(lines[n:]), left - 1).split("\n")
         if len(kept[-1]) <= len(_BODY_PREFIX):
             kept.pop()      # a cut inside a prefix leaves nothing of the body
     return [*head, *kept, _TRUNCATED]
@@ -489,7 +510,7 @@ def _render_session(gathered: tuple[list[str], list[str], str, str | None],
     # banner it qualifies), then the update lines, then the handover, cut so
     # the whole block fits the budget, then the ledger's lines.
     lead = [*([_NO_GIT] if git_missing else []), *_FIXED, *updates]
-    room = budget - sum(len(ln) + 1 for ln in lead) - len(posture)
+    room = budget - sum(_units(ln) + 1 for ln in lead) - _units(posture)
     shown = _fit_handover(handover_lines, room)
     return "".join(ln + "\n" for ln in [*lead, *shown]) + posture, update
 

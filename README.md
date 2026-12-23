@@ -5,9 +5,10 @@ foundation is a **deterministic gate**: git-hook enforcement that runs industry-
 tools — gitleaks (secrets), semgrep (SAST), ruff/eslint (lint), pip-audit (dependency
 CVEs), and the project's own test suite — at `pre-commit` and `pre-push`. Findings are
 severity-tiered: **security blocks, quality warns.** The gate itself makes **zero LLM
-calls and burns zero tokens** — fully offline-capable. Riding on top of it is a
-token-economical **red team**: a scheduled, budgeted drain that spends LLM quota only on
-the small, novel, high-risk slice of commits, never on every push (see the roadmap below).
+calls and burns zero tokens**. The dependency audit at `pre-push` looks your dependencies
+up online (see **Network** below). Riding on top of the gate is a token-economical **red
+team**: a scheduled, budgeted drain that spends LLM quota only on the small, novel,
+high-risk slice of commits, never on every push (see the roadmap below).
 
 ## Install
 
