@@ -198,7 +198,8 @@ that command when it can. Swapping packages under a running gate can hand it a
 half-installed tool. The script holds the lock itself until its last check has
 finished, so a command that starts during a promotion exits 4: run it again.
 Where the live install cannot be locked (on Windows, an install directory you
-cannot write), the script refuses and says so.
+cannot write, as long as there is no `aramid.install.lock` beside the package
+yet), the script refuses and says so.
 
 Before `--confirm`, still check by hand that none of these is running, because
 the script cannot see them:

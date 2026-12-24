@@ -29,11 +29,11 @@ aramid check --gate pre-push --all --strict --json    # pre-push tier
 
 **Exit code 4: run it again.** A gate that exits `4` did not run, because
 aramid was updated, or was being updated, as it started. It stops the commit
-or the push, says so in one line, and records nothing. Nothing is wrong with
-the change: run the same git command again, once the update has finished. Do
-not pass `--no-verify`. The commands listed below can exit `4` for the same
-reason, and an MCP tool answers with an error that says whether to try again
-in a minute or to reconnect the server.
+or the push, says so in one line, and records nothing. This says nothing about
+the change, which was not checked: run the same git command again, once the
+update has finished. Do not pass `--no-verify`. The commands listed below can
+exit `4` for the same reason, and an MCP tool answers with an error that says
+whether to try again in a minute or to reconnect the server.
 
 Budgets are named rather than fixed here because a repo can raise them in
 `aramid.toml`, and this file is regenerated from a template that cannot see

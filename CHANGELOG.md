@@ -47,9 +47,10 @@ a lead, not a fact.
   appears beside the installed package. Leave it there; pip does not know it,
   so it stays behind when you uninstall aramid, and can be deleted then. In
   `~/.aramid`, `work.jsonl` lists the commands that are running or ran lately
-  (name, repo, process id, and the session id in a Claude Code session), so that
-  a refusal can name what is in the way. It stays on your machine and is kept
-  small.
+  (name, the directory it was started in or that directory's repository, process
+  id, start and end times, the path of the install's lock, and the session id in
+  a Claude Code session), so that a refusal can name what is in the way. It
+  stays on your machine and is kept small.
 
 ### Changed
 
@@ -70,16 +71,17 @@ a lead, not a fact.
 - **`aramid doctor --fix` does not upgrade ruff, semgrep and pip-audit while
   another aramid command is running.** It upgrades them, as before, only when
   one is missing. If a command is in the way it installs none of the three,
-  names the command and says to run it again later. It then exits `3` where it
-  would have exited `0`; a tool that is still missing and blocks is still `2`.
-  The gitleaks download is not held back. `--fix` itself exits `4` when
-  another update of aramid began or finished while it ran; the three may have
-  been upgraded by then, and running it again settles it.
+  names the command if it can, and says to run it again later. It then exits
+  `3` where it would have exited `0`; a tool that is still missing and
+  blocks is still `2`. The gitleaks download is not held back. `--fix` gives up
+  its own mark on the install for the upgrade, and exits `4` when an update has
+  begun, or changed the version, by the time it takes the mark back; the three
+  may have been upgraded by then, and running it again settles it.
 - **`scripts/promote_live.py` refuses while a command of the live aramid is
   running**, in whichever repo, names it if it can, and installs nothing. Once it
-  starts, every other command exits `4` until its last check has finished. It
-  also refuses when it cannot lock the live install, or cannot find out whether
-  there is one. `RELEASING.md` lists what it cannot see.
+  starts installing, every other command exits `4` until its last check has
+  finished. It also refuses when it cannot lock the live install, or cannot find
+  out whether there is one. `RELEASING.md` lists what it cannot see.
 
 ### Fixed
 
@@ -108,14 +110,16 @@ a lead, not a fact.
   update, and the agent's tool call then goes through unscreened.
 - **An analyzer that a gate started and that outlives it.** It does not count as
   a running command.
-- **On Windows, an install directory your account cannot write**, and on any
-  system a file system that cannot lock. Commands run there as before and still
-  compare the versions, but `doctor --fix` and `scripts/promote_live.py` refuse
-  every time. `doctor --fix` used to work there. Run it from an account that can
-  write the directory, or, with no aramid command running, upgrade the tools
-  yourself: `python -P -m pip install --upgrade ruff semgrep pip-audit`.
+- **On Windows, an install directory your account cannot write**, as long as
+  there is no `aramid.install.lock` beside the package yet, and on any system a
+  file system that cannot lock. Commands run there as before and still compare
+  the versions, but `doctor --fix` and `scripts/promote_live.py` refuse to
+  install any Python package. `doctor --fix` used to work there. Run it from an
+  account that can write the directory, or, with no aramid command running,
+  upgrade the tools yourself:
+  `python -P -m pip install --upgrade ruff semgrep pip-audit`.
 - **On Windows, a source checkout or an editable install.** Neither takes the
-  lock.
+  lock, so `doctor --fix` there upgrades the tools without waiting for anyone.
 - **The post-commit triage.** Its hook always exits `0` and prints nothing, so a
   triage stopped by exit `4` says nothing. A drain scores the commit if it runs
   before a later commit is scored; after that the commit is passed over, unless
