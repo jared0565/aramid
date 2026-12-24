@@ -14,8 +14,10 @@ else answer our latest), `notifications/initialized` expected but not
 required, `ping` -> {}, `tools/list` -> the registry in one page (cursor
 ignored), `tools/call` -> {content: [{type: "text", ...}], isError}.
 Every tool call runs inside the install guard (install_lock.guard): while
-aramid is being updated, or once it has been updated under this server, the
-answer is such a result with isError true, saying which, and no handler runs.
+aramid is being updated the answer is such a result with isError true, saying
+so, and no handler runs. The same once it has been updated under this server,
+except for the tools in NO_COMPARE, which still run and compare the versions
+themselves.
 Unknown REQUESTS get -32601 (or -32602 for an unknown tool); unknown
 NOTIFICATIONS are silently tolerated -- a method without an id must
 never be answered.
