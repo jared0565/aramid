@@ -146,6 +146,19 @@ def test_windows_a_lock_file_that_cannot_be_written_is_opened_for_reading(target
     install_lock.release(fd)
 
 
+def test_windows_a_lock_file_that_may_not_be_made_is_a_permission_error(target, monkeypatch):
+    """Not the "no such file" of the second try, which would send the reader looking for a missing file."""
+    windows(monkeypatch, FakeK32())
+    first = PermissionError(13, "may not be made here")
+
+    def fake_open(path, flag, *a):
+        raise first if flag & os.O_CREAT else FileNotFoundError(2, "no such file")
+    monkeypatch.setattr(install_lock.os, "open", fake_open)
+    with pytest.raises(OSError) as caught:
+        install_lock.try_exclusive(target)
+    assert caught.value is first
+
+
 @pytest.mark.parametrize("arm", [posix, windows])
 def test_a_target_that_cannot_be_opened_is_an_error_on_either_arm(tmp_path, monkeypatch, arm):
     arm(monkeypatch, FakeFcntl() if arm is posix else FakeK32())

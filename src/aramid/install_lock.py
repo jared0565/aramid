@@ -70,7 +70,10 @@ def _open(target: Path) -> int:
         return os.open(target, os.O_RDWR | os.O_CREAT)
     except PermissionError:
         # Somebody else's lock file: reading it is enough to lock it.
-        return os.open(target, os.O_RDONLY)
+        with contextlib.suppress(FileNotFoundError):
+            return os.open(target, os.O_RDONLY)
+        # There is none, and it may not be made here: that is what went wrong.
+        raise
 
 
 def _lock(fd: int, exclusive: bool) -> bool:

@@ -1,4 +1,6 @@
 """The install lock between real processes, on this machine's own arm."""
+import os
+import subprocess
 import sys
 import time
 
@@ -18,6 +20,23 @@ def free(target):
 def end(p):
     p.stdin.close()
     return p.wait(10)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows makes a lock file")
+def test_a_directory_nobody_may_write_is_a_permission_error(tmp_path):
+    site = tmp_path / "site"
+    site.mkdir()
+    icacls = os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe")
+
+    def acl(*change):
+        subprocess.run([icacls, str(site), *change], check=True, capture_output=True, timeout=30)
+    acl("/deny", "*S-1-1-0:(WD)")                       # Everyone may not add a file, in this directory alone
+    try:
+        with pytest.raises(PermissionError):
+            install_lock.try_exclusive(site / install.LOCK_NAME)
+    finally:
+        acl("/remove:d", "*S-1-1-0")
+    assert free(site / install.LOCK_NAME)               # put back: the lock file can be made now
 
 
 def test_two_shared_holders_coexist(scratch_install):
