@@ -91,6 +91,20 @@ def test_where_the_lock_applies(tmp_path, monkeypatch, win, lock_file, metadata,
     assert install_lock.applies(tmp_path / "nowhere" / "aramid") is False
 
 
+@pytest.mark.parametrize("win, beside", [(False, None), (True, install.LOCK_NAME), (True, "aramid-1.2.3.dist-info")])
+def test_the_lock_applies_while_the_package_directory_is_away(tmp_path, monkeypatch, win, beside):
+    """pip renames the package directory away while it replaces it."""
+    site = tmp_path / "site"
+    site.mkdir()
+    monkeypatch.setattr(install_lock, "_WIN", win)
+    monkeypatch.setattr(install, "_WIN", win)
+    if beside == install.LOCK_NAME:
+        (site / beside).write_bytes(b"")
+    elif beside:
+        (site / beside).mkdir()
+    assert install_lock.applies(site / "aramid") is True
+
+
 def test_on_windows_a_checkout_takes_no_lock_and_leaves_no_file(tmp_path, monkeypatch):
     pkg = tmp_path / "src" / "aramid"
     pkg.mkdir(parents=True)

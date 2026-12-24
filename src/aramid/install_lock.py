@@ -170,16 +170,16 @@ def mcp_message(exc: Refused) -> str:
 
 
 def applies(pkg_dir: Path | None = None) -> bool:
-    """Is there a lock for the aramid at `pkg_dir` (default: this one)?"""
+    """Is there a lock for the aramid at `pkg_dir` (default: this one)? The
+    package directory itself is not looked at: it is gone for a moment while
+    the package is being replaced, and the lock must hold just then."""
     pkg = install.package_dir() if pkg_dir is None else pkg_dir
-    if not pkg.is_dir():
-        return False
-    if not _WIN:
+    if install.lock_target(pkg).exists():
         return True
-    # A source checkout has neither, so no lock file ever appears in its tree.
-    # Whoever replaces the package creates the file first, so it is there while
-    # the metadata directory is gone.
-    return install.lock_target(pkg).exists() or install.dist_info_dir(pkg) is not None
+    # On Windows the target is a file. Whoever replaces the package creates it
+    # first, so it is there while the metadata directory is gone. A source
+    # checkout has neither, so no lock file ever appears in its tree.
+    return _WIN and install.dist_info_dir(pkg) is not None
 
 
 def registry_lock() -> Path | None:
@@ -201,6 +201,13 @@ def _updating(target: Path) -> Refused:
     with contextlib.suppress(Exception):
         holder = work_registry.exclusive_holder(work_registry._now(), lock=target)
     return Refused("updating", holder=holder)
+
+
+def _compare() -> None:
+    """Refuse when the version on disk is not the one this process loaded."""
+    on_disk = install.installed_version()
+    if on_disk is not None and on_disk != aramid.__version__:
+        raise Refused("updated", on_disk)
 
 
 @contextlib.contextmanager
@@ -232,9 +239,7 @@ def guard(command: str, *, compare: bool = True):
         # Only now: while this command holds the lock, an updater that takes it
         # cannot start after the check. A plain `pip install` takes none and can.
         if compare:
-            on_disk = install.installed_version()
-            if on_disk is not None and on_disk != aramid.__version__:
-                raise Refused("updated", on_disk)
+            _compare()
         yield
     finally:
         fd, _held = _held, None
@@ -274,23 +279,27 @@ def exclusive_at(target: Path, what: str):
 
 def _share_again(target: Path) -> None:
     """Take back the shared hold `exclusive` gave up. Lock trouble leaves the
-    command without one, as in `guard`; an update that has begun since stops it."""
+    command without one, as in `guard`; an update that has begun since stops
+    it, and so does one that came and went."""
     global _held
+    refused = False
     try:
         _held = try_shared(target)
+        refused = _held is None
     except OSError:
-        return
-    if _held is None:
+        pass
+    if refused:
         raise _updating(target)
+    _compare()
 
 
 @contextlib.contextmanager
 def exclusive(what: str):
     """`exclusive_at` this install, for a process inside `guard`: its shared
     hold is given up for the block and taken back after it, or when the lock
-    was not to be had. Raises `Refused` when an update has begun by then, so
-    that the command never goes on beside it. Where no lock applies, the block
-    just runs."""
+    was not to be had. Raises `Refused` when an update has begun or gone by
+    then, so that the command never goes on beside it or with the old code.
+    Where no lock applies, the block just runs."""
     global _held
     target = install.lock_target()
     try:

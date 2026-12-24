@@ -1,6 +1,7 @@
 """The exclusive side of the install lock: `doctor --fix` and the promotion
 script replace packages only while they hold it, and otherwise do nothing."""
 import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from aramid import cli, install_lock, work_registry
+from aramid import cli, install, install_lock, work_registry
 from aramid.commands import doctor
 
 
@@ -265,6 +266,44 @@ def test_an_error_in_the_body_wins_over_a_shared_hold_that_cannot_be_taken_back(
     assert install_lock._held is None and free(lock_here)
 
 
+def replaced(monkeypatch):
+    """A whole replacement went by: nobody holds the lock any more, and another version is on disk."""
+    monkeypatch.setattr(install, "installed_version", lambda pkg_dir=None: "9.9.9")
+
+
+@pytest.mark.parametrize("shared_again", [install_lock.try_shared, cannot_open])
+def test_a_replacement_in_the_moment_without_a_hold_stops_the_command(lock_here, monkeypatch, shared_again):
+    with pytest.raises(install_lock.Refused) as caught:
+        with install_lock.guard("doctor"):
+            with install_lock.exclusive("doctor --fix"):
+                replaced(monkeypatch)
+                monkeypatch.setattr(install_lock, "try_shared", shared_again)
+            raise AssertionError("the command went on with the old code")
+    assert (caught.value.kind, caught.value.version) == ("updated", "9.9.9")
+    assert install_lock._held is None and free(lock_here)
+
+
+def test_a_replacement_seen_when_the_lock_was_not_to_be_had_stops_the_command(lock_here, monkeypatch):
+    def try_exclusive(target):
+        replaced(monkeypatch)
+        return None
+    with pytest.raises(install_lock.Refused) as caught:
+        with install_lock.guard("doctor"):
+            monkeypatch.setattr(install_lock, "try_exclusive", try_exclusive)
+            with install_lock.exclusive("doctor --fix"):
+                raise AssertionError("the body ran")
+    assert (caught.value.kind, caught.value.version) == ("updated", "9.9.9")
+
+
+def test_an_error_in_the_body_wins_over_a_replacement_too(lock_here, monkeypatch):
+    with pytest.raises(ZeroDivisionError):
+        with install_lock.guard("doctor"):
+            with install_lock.exclusive("doctor --fix"):
+                replaced(monkeypatch)
+                1 / 0
+    assert install_lock._held is None and free(lock_here)
+
+
 def test_exclusive_at_lets_go_when_the_body_raises(lock_here):
     with pytest.raises(ZeroDivisionError):
         with install_lock.exclusive_at(lock_here, "promotion"):
@@ -302,6 +341,24 @@ def test_an_update_that_began_during_the_fix_ends_doctor_with_exit_four(lock_her
     out = capsys.readouterr()
     assert out.err.strip() == "aramid: aramid is being updated; run this again"
     assert "aramid doctor:" not in out.out and fixed == []
+
+
+@pytest.mark.parametrize("has_tests", [False, True])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_a_refused_fix_has_the_last_word(tmp_path, monkeypatch, fixed, has_tests):
+    printed = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", printed)
+    monkeypatch.setattr(sys, "stderr", printed)
+    monkeypatch.setattr(doctor, "probe_toolchain", lambda root: {
+        **_all_present(), "ruff": doctor.ToolStatus("ruff", False, detail="not found")})
+    monkeypatch.setattr(doctor, "_fix_pip_toolchain", lambda: fixed)
+    if has_tests:
+        monkeypatch.setattr(doctor, "probe_tests", lambda root, cfg: [])
+    doctor.cmd_doctor(tmp_path, fix=True)
+    lines = printed.getvalue().splitlines()
+    refusal = "aramid: doctor: the toolchain was NOT upgraded (see above); exit 3."
+    assert (lines[-1] == refusal) is not fixed and lines.count(refusal) == (not fixed)
+    assert any(line.startswith("aramid: doctor: all BLOCK-tier") for line in lines)
 
 
 def test_a_refused_fix_does_not_hide_a_missing_block_tier_tool(tmp_path, monkeypatch):

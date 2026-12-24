@@ -1789,6 +1789,12 @@ def cmd_doctor(root: Path, fix: bool = False, during_init: bool = False) -> int:
         print("aramid: doctor: all BLOCK-tier TOOLS present, but see the "
               "warning(s) above -- not every BLOCK-tier gate has something "
               "to run here.")
-        return 3 if fix_refused else 0
-    print("aramid: doctor: all BLOCK-tier tools present.")
-    return 3 if fix_refused else 0
+    else:
+        print("aramid: doctor: all BLOCK-tier tools present.")
+    if fix_refused:
+        # Flushed, so that this stays the last line where both streams go to
+        # one file or pipe.
+        sys.stdout.flush()
+        print("aramid: doctor: the toolchain was NOT upgraded (see above); exit 3.", file=sys.stderr)
+        return 3
+    return 0

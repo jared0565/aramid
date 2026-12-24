@@ -186,6 +186,37 @@ def _live() -> tuple[str | None, str | None, bool | None]:
         return None, None, None
 
 
+class LocateFailed(Exception):
+    """Whether an aramid is installed could not be found out."""
+
+
+def _located() -> str | None:
+    """The path of the installed aramid's `__init__.py`, None when none is
+    installed. For when `_live` got no answer, which an install too broken to
+    import gives as well as an absent one: this looks for the package without
+    importing it, and for its metadata when the package directory is gone."""
+    probe = (
+        "import importlib.metadata as m, importlib.util, json, os\n"
+        "spec = importlib.util.find_spec('aramid')\n"
+        "found = list(spec.submodule_search_locations or []) if spec else []\n"
+        "if not found:\n"
+        "    try:\n"
+        "        found = [str(m.distribution('aramid').locate_file('aramid'))]\n"
+        "    except m.PackageNotFoundError:\n"
+        "        pass\n"
+        "print(json.dumps(os.path.join(found[0], '__init__.py') if found else None))\n")
+    r = _run([sys.executable, "-P", "-c", probe], env=_clean_env())
+    if r.returncode != 0:
+        raise LocateFailed
+    try:
+        path = json.loads(r.stdout.strip())
+    except ValueError:
+        raise LocateFailed from None
+    if path is not None and not isinstance(path, str):
+        raise LocateFailed
+    return path
+
+
 def _not_promoted(path: str | None, editable: bool | None, repo: Path) -> str | None:
     """Why what is live is NOT a promoted wheel, or None if it is.
 
@@ -406,11 +437,18 @@ def main() -> int:
             return 3
 
         try:
-            target = _lock_target(cur_path)
-            if target is None:
-                print("no installed aramid to lock; continuing")
-            else:
+            live_path = cur_path or _located()
+            target = _lock_target(live_path)
+            if target is not None:
                 hold.enter_context(install_lock.exclusive_at(target, "promotion"))
+            elif live_path and Path(live_path).resolve().parent.is_dir():
+                print("no lock applies to the live install; continuing")
+            else:
+                print("no installed aramid to lock; continuing")
+        except LocateFailed:
+            print("\nrefusing: could not find out whether an aramid is installed;"
+                  " without that nothing can be locked", file=sys.stderr)
+            return 3
         except install_lock.Busy as exc:
             print(f"\nrefusing: aramid is running: {work_registry.describe(exc.holders)}",
                   file=sys.stderr)

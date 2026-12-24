@@ -20,8 +20,10 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 import pytest
@@ -48,11 +50,14 @@ def _cp(rc: int, stdout: str = "") -> subprocess.CompletedProcess:
 
 def _promote(pl, monkeypatch, tmp_path, argv, *, changes=(), tools=(OK_TOOLS, OK_TOOLS),
              conflicts=(set(), set()), drain_lock=None, digest=DIGEST,
-             download_rc=0, wheel_bytes=WHEEL_BYTES, install_rc=0, live_after="0.5.1"):
+             download_rc=0, wheel_bytes=WHEEL_BYTES, install_rc=0, live_after="0.5.1", located=None):
     """Run main() with the release, the download and every new seam faked.
+    With `located`, the live install does not answer and `located()` says where it is.
     Returns (rc, the argv of every `pip install` that was not a dry run)."""
     site = str(tmp_path / "site-packages" / "aramid" / "__init__.py")
-    lives = iter([("0.5.0", site, False), (live_after, site, False)])
+    lives = iter([("0.5.0", site, False) if located is None else (None, None, None),
+                  (live_after, site, False)])
+    monkeypatch.setattr(pl, "_located", located or (lambda: 1 / 0), raising=False)
     monkeypatch.setattr(sys, "argv", ["promote_live.py", "0.5.1", *argv])
     monkeypatch.setattr(pl, "_live", lambda: next(lives))
     monkeypatch.setattr(pl, "_release_digest", lambda tag, asset: digest)
@@ -542,3 +547,98 @@ def test_an_install_reached_through_a_link_is_locked_where_it_is(pl, tmp_path):
         pytest.skip("this user cannot make links")
     want = pl.install.lock_target(site.resolve() / "aramid")
     assert pl._lock_target(str(link / "aramid" / "__init__.py")) == want
+
+
+def test_an_install_that_is_there_but_has_no_lock_is_not_called_absent(pl, monkeypatch, tmp_path, capsys):
+    """An editable one on Windows."""
+    installed(tmp_path)
+    monkeypatch.setattr(pl.install_lock, "applies", lambda pkg_dir: False)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"])
+    out = capsys.readouterr().out
+    assert rc == 0 and len(installs) == 2
+    assert "no lock applies to the live install; continuing" in out and "no installed aramid" not in out
+
+
+# When the live install does not answer, where it is decides, and not that it is silent.
+
+def test_a_broken_install_is_repaired_under_its_lock(pl, monkeypatch, tmp_path):
+    site, log = installed(tmp_path), []
+    recording(pl, monkeypatch, log)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], **probes(log),
+                            located=lambda: str(site / "aramid" / "__init__.py"))
+    assert rc == 0 and len(installs) == 2
+    assert log[0] == ("enter", pl.install.lock_target(site / "aramid"), "promotion") and log[-1] == "leave"
+
+
+def test_with_no_install_found_there_is_nothing_to_lock(pl, monkeypatch, tmp_path, capsys):
+    log = []
+    recording(pl, monkeypatch, log)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], located=lambda: None, **probes(log))
+    assert rc == 0 and len(installs) == 2 and not any(isinstance(entry, tuple) for entry in log)
+    assert "no installed aramid to lock; continuing" in capsys.readouterr().out
+
+
+def test_not_knowing_whether_there_is_an_install_is_a_refusal(pl, monkeypatch, tmp_path, capsys):
+    def located():
+        raise pl.LocateFailed
+    log = []
+    recording(pl, monkeypatch, log)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], located=located, **probes(log))
+    assert (rc, installs, log) == (3, [], [])
+    assert ("refusing: could not find out whether an aramid is installed; without that nothing can be locked"
+            in capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("answer", [_cp(1, "null"), _cp(0, ""), _cp(0, "a warning\nnull"), _cp(0, "[1]")])
+def test_a_probe_that_did_not_answer_is_not_an_absent_install(pl, monkeypatch, answer):
+    monkeypatch.setattr(pl, "_run", lambda argv, **kw: answer)
+    with pytest.raises(pl.LocateFailed):
+        pl._located()
+
+
+@pytest.fixture
+def bare_python(pl, tmp_path, monkeypatch):
+    """The script's children run in an interpreter with nothing installed; the
+    directory returned is on their path."""
+    venv.create(tmp_path / "venv", with_pip=False)
+    exe = tmp_path / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    site = tmp_path / "site"
+    site.mkdir()
+    monkeypatch.setattr(sys, "executable", str(exe))
+    monkeypatch.setattr(pl, "_clean_env", lambda: {**os.environ, "PYTHONPATH": str(site)})
+    return site
+
+
+@pytest.mark.parametrize("source", ["__version__ = '0.5.0'\n", "raise RuntimeError('half written')\n"])
+def test_the_real_probe_finds_a_package_without_importing_it(pl, bare_python, source):
+    (bare_python / "aramid").mkdir()
+    init = bare_python / "aramid" / "__init__.py"
+    init.write_text(source, encoding="utf-8")
+    assert (pl._live()[1] is None) is source.startswith("raise")
+    assert Path(pl._located()).resolve() == init.resolve()
+
+
+def test_the_real_probe_finds_an_install_whose_package_directory_is_gone(pl, bare_python):
+    meta = bare_python / "aramid-0.5.0.dist-info"
+    meta.mkdir()
+    (meta / "METADATA").write_text("Name: aramid\nVersion: 0.5.0\n", encoding="utf-8")
+    assert Path(pl._located()).resolve() == (bare_python / "aramid" / "__init__.py").resolve()
+
+
+def test_the_real_probe_finds_nothing_where_nothing_is(pl, bare_python):
+    assert pl._located() is None
+
+
+def test_the_script_runs_the_lock_code_of_its_own_checkout(tmp_path):
+    """In a child, because pytest supplies `src` here. `-S` leaves out
+    site-packages, where an editable install would supply it too."""
+    load = ("import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('promote_live', sys.argv[1])\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            "print(mod.install_lock.__file__)\n")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    got = subprocess.run([sys.executable, "-P", "-S", "-c", load, str(SCRIPT)], cwd=tmp_path, env=env,
+                         capture_output=True, text=True, timeout=60)
+    assert got.returncode == 0, got.stderr
+    assert REPO / "src" in Path(got.stdout.strip()).resolve().parents

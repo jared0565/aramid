@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -47,6 +48,37 @@ def test_the_same_with_the_metadata_directory_gone(scratch_install):
     got = scratch_install.run("check", "--gate", "pre-commit", "--staged", cwd=repo)
     end(a)
     assert got.returncode == 4 and not (repo / ".aramid" / "ledger.db").exists()
+
+
+_LOADED_BEFORE = """
+import sys
+from aramid import cli
+print("loaded", flush=True)
+sys.stdin.readline()
+sys.exit(cli.main(["status"]))
+"""
+
+
+def test_a_command_that_loaded_before_the_package_directory_went_away_exits_four(scratch_install):
+    repo = scratch_install.repo()
+    a = scratch_install.holder("exclusive")
+    p = subprocess.Popen([sys.executable, "-P", "-c", _LOADED_BEFORE], cwd=repo, env=scratch_install.env,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace")
+    scratch_install.holders.append(p)                   # ended by the fixture whatever happens here
+    first = []
+    reader = threading.Thread(target=lambda: first.append(p.stdout.readline()), daemon=True)
+    reader.start()
+    reader.join(60)
+    assert first == ["loaded\n"]
+    # pip's own name for a directory it is replacing
+    package = (scratch_install.site / "aramid").rename(scratch_install.site / "~ramid")
+    scratch_install.hide_metadata()
+    said, _ = p.communicate("\n", timeout=60)
+    package.rename(scratch_install.site / "aramid")
+    end(a)
+    assert (p.returncode, said.strip()) == (4, "aramid: aramid is being updated; run this again")
+    assert not (repo / ".aramid" / "ledger.db").exists()
 
 
 def test_a_drain_started_during_an_update_exits_four(scratch_install):
