@@ -169,6 +169,10 @@ changes nothing for consumers until you promote it.
 python scripts/promote_live.py 0.3.1 --confirm
 ```
 
+Run it from a clean working tree at the release you promote. The script uses
+the lock code of this checkout (`src/aramid`), not that of the live tool, so an
+unfinished edit there would decide whether the live install may be replaced.
+
 Without `--confirm` it resolves the release, downloads the wheel and verifies
 its sha256 against the digest GitHub recorded, then stops without installing —
 so the rehearsal exercises the part that can actually be wrong.

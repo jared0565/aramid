@@ -34,8 +34,9 @@ a lead, not a fact.
   10 ms (measured on Windows). **A plain `pip install --upgrade aramid`, pipx,
   uv and conda do not take part in this**; see *What this does not cover*.
 - **A command that has loaded one version of aramid, and finds another on disk
-  before it begins its work, stops too**, with the same exit code, however the
-  update was made.
+  before it begins its work, stops too**, with the same exit code, also when
+  pip, pipx, uv or conda made the update. It compares only when the version on
+  disk is a plain `N.N.N`, not a release candidate or a development build.
 - **An MCP server from before an update says so.** Its tools used to go on
   answering from the old version until the session ended. Now a tool called
   after an update runs nothing and answers `aramid: aramid was updated to
@@ -101,6 +102,9 @@ a lead, not a fact.
   gate, drain or agent session is using aramid.
 - **A reinstall of the same version** made that way. The version is all a
   command can compare, and it has not changed.
+- **An update to a version that is not a plain `N.N.N`**, such as a release
+  candidate or a development build. Commands and MCP servers do not compare such
+  a version, so they do not notice that update.
 - **Commands started by 0.22.0 or earlier**, which includes any that run while
   you upgrade to this release.
 - **MCP servers started by 0.22.0 or earlier.** Only their `aramid_version`
@@ -113,11 +117,19 @@ a lead, not a fact.
 - **On Windows, an install directory your account cannot write**, as long as
   there is no `aramid.install.lock` beside the package yet, and on any system a
   file system that cannot lock. Commands run there as before and still compare
-  the versions, but `doctor --fix` and `scripts/promote_live.py` refuse to
-  install any Python package. `doctor --fix` used to work there. Run it from an
-  account that can write the directory, or, with no aramid command running,
-  upgrade the tools yourself:
+  the versions, but they take no lock, and `doctor --fix` and
+  `scripts/promote_live.py` refuse to install any Python package. `doctor --fix`
+  used to work there. Run it from an account that can write the directory, or,
+  with no aramid command running, upgrade the tools yourself:
   `python -P -m pip install --upgrade ruff semgrep pip-audit`.
+  In such a Windows directory, an updater run from an account that can write
+  there does not see the commands that run without the lock. So first run an
+  aramid command once from that account, for example `aramid hooks status`: it
+  makes the file, and every command started afterwards takes the lock.
+- **Another user who holds the lock on purpose.** Anyone who can open it (the
+  file on Windows, the directory that holds the package elsewhere) can hold it,
+  and so stop the commands of every user of that install. It is made for an
+  install that one person uses.
 - **On Windows, a source checkout or an editable install.** Neither takes the
   lock, so `doctor --fix` there upgrades the tools without waiting for anyone.
 - **The post-commit triage.** Its hook always exits `0` and prints nothing, so a

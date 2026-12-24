@@ -35,6 +35,13 @@ update has finished. Do not pass `--no-verify`. The commands listed below can
 exit `4` for the same reason, and an MCP tool answers with an error that says
 whether to try again in a minute or to reconnect the server.
 
+Two cases are for the operator: tell them what the message says, and leave it
+to them. If `aramid was updated` comes back when you run the command again, do
+not reinstall aramid yourself, whatever the message says: it is shared by every
+repository on this machine. If `aramid is being updated` does not end, the
+update may be stuck: the message names the process when it can, and ending that
+process frees the lock at once (the pip it started may have to be ended too).
+
 Budgets are named rather than fixed here because a repo can raise them in
 `aramid.toml`, and this file is regenerated from a template that cannot see
 that config -- a hardcoded number would silently drift out of date.

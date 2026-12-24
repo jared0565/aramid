@@ -225,9 +225,10 @@ is set).
 `aramid mutation-score` (add `--json` for machine-readable output) is a
 **read-only, advisory** report over the mutation consumer's ledger history —
 it surfaces per-function mutation-score drift and flags regressions, but it
-is not a gate: it never blocks, never arms, and never writes to the ledger
-(exit 0 on a readable ledger, 3 on engine error, 4 when aramid is being
-updated). Two signals, both computed
+is not a gate: it never blocks, never arms, and never writes to the ledger,
+though it creates an empty one where the repo has none (exit 0 on a readable
+ledger, 3 on engine error, 4 when aramid was updated, or is being updated, as
+it started). Two signals, both computed
 from the mutation consumer's existing per-run taxonomy: a per-mutant
 **transition** (a mutant killed in the most-recent-prior fully-mutated run
 now confirmed-surviving on a line whose content hasn't changed — precise,

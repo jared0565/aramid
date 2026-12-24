@@ -101,7 +101,7 @@ aramid init path\to\workspace --discover
 |---|---|---|
 | `pre-commit` | `ARAMID_HOOK=pre-commit "$INTERP" -P -m aramid check --gate pre-commit` (falls back to `ARAMID_HOOK=pre-commit py -3 -P -m aramid check --gate pre-commit`) | Remaps `{2,3} → 0` — **fail-open**; `1` and `4` pass through and block |
 | `pre-push` | `ARAMID_PUSH_REMOTE="$1" ARAMID_HOOK=pre-push "$INTERP" -P -m aramid check --gate pre-push` (same `py -3 -P` fallback; with `[hooks].pre_push_match_ci = true` the argv is that of CI's pre-push-tier step, `--gate pre-push --all --strict`; see [section 10](#10-ci-integration)) | Remaps `2 → 0`; `1`, `3` and `4` pass through and block — **fail-closed** (an engine that couldn't run didn't run gitleaks, so it must not silently let the push through). Under `pre_push_match_ci` nothing is remapped. |
-| `post-commit` | `"$INTERP" -P -m aramid triage HEAD --budget 15 >/dev/null 2>&1 \|\| true` | Always exits `0` from the shim's perspective — fully fail-open, a commit is never blocked or made noisy by triage. That includes a triage that was not run because aramid was being updated (exit `4`): nothing says so. A drain scores the commit if it runs before a later commit is scored; otherwise `aramid triage <commit>` does |
+| `post-commit` | `"$INTERP" -P -m aramid triage HEAD --budget 15 >/dev/null 2>&1 \|\| true` | Always exits `0` from the shim's perspective — fully fail-open, a commit is never blocked or made noisy by triage. That includes a triage that was not run because aramid was updated, or was being updated, as it started (exit `4`): nothing says so. A drain scores the commit if it runs before a later commit is scored; otherwise `aramid triage <commit>` does |
 
 Two parts of those commands are load-bearing, and a shim missing either one is not the shim `init` wrote:
 
@@ -128,7 +128,7 @@ aramid hooks remove
 
 - `install` writes two shims, `pre-commit` and `pre-push`, into `~/.aramid/git-template/hooks/` and sets git's global `init.templateDir` to `~/.aramid/git-template`. git copies that directory's hooks into every repo a later `git init` or `git clone` creates. git takes only one template directory, so if `init.templateDir` already names another one, `install` refuses (exit `3`) and changes nothing: copy the two shims into that directory yourself, or unset it first. Running `install` again rewrites the shims from the current aramid and interpreter.
 - `remove` unsets `init.templateDir` only when it names aramid's directory, and leaves anyone else's alone. The shim files stay on disk, unused.
-- `status` prints `installed` when `init.templateDir` names aramid's directory and both shims are there, and otherwise `not installed` with the reason. `remove` and `status` exit `0` whatever they find (unlike `aramid schedule status`), so a script has to read the line, not the exit code. Like any command they exit `4` when aramid is being updated ([section 3](#the-exit-code-contract)).
+- `status` prints `installed` when `init.templateDir` names aramid's directory and both shims are there, and otherwise `not installed` with the reason. `remove` and `status` exit `0` whatever they find (unlike `aramid schedule status`), so a script has to read the line, not the exit code. Like any command they exit `4` when aramid was updated, or is being updated, as they started ([section 3](#the-exit-code-contract)).
 
 A template shim does nothing in a repo without an `aramid.toml`. It asks git for the top-level directory of the working tree (`git rev-parse --show-toplevel`) and exits `0` at once, running nothing, if git cannot say or if no regular file named `aramid.toml` is there; an `aramid.toml` in a subdirectory does not count. So the shims land in every new repo on the machine but gate only the repos that have one, a file an onboarded repo commits; a clone of such a repo is gated from its first commit. There they run the same gate as the shims `init` writes: `check --gate pre-commit` or `check --gate pre-push`, with `-P` and `ARAMID_HOOK`, and the same exit-code mapping as the table above. The interpreter baked into them is the one that ran `aramid hooks install`, with the same `py -3` fallback.
 
@@ -316,7 +316,7 @@ Layered on top of that base contract:
 
 **Exit `4` in practice.** Every command except `aramid agent-hook`, `--version` and `--help` can answer `4`, with one line on stderr. Except for a `doctor --fix` that was already under way, that line is all it prints: `check --json` prints no report. The line is one of these:
 
-- `aramid: aramid is being updated by doctor --fix (pid 4242); run this again when it has finished`, or, when aramid cannot name what is updating it, `aramid: aramid is being updated; run this again`. Its packages are being replaced right now. `doctor --fix` counts although it replaces the analyzers (`ruff`, `semgrep`, `pip-audit`) and not aramid itself.
+- `aramid: aramid is being updated by doctor --fix (pid 4242); run this again when it has finished`, or, when aramid cannot name what is updating it, `aramid: aramid is being updated; run this again`. Its packages are being replaced right now. `doctor --fix` counts although it replaces the analyzers (`ruff`, `semgrep`, `pip-audit`) and not aramid itself. It runs pip with no time limit, so if that hangs, every command goes on answering `4`: the line names the process when it can, and ending that process frees the lock at once (end the pip it started too, if that is still running).
 - `aramid: aramid was updated to <version>; run this again. If this repeats, the install is inconsistent: reinstall aramid.` The command had loaded one version, and another is on disk.
 
 An update made with pip, pipx or uv does not wait for running commands, and only the second line can come of it ([section 12](#updating-aramid)).
@@ -455,7 +455,7 @@ Keys of one entry in each array of objects:
 
 ### `aramid status`
 
-A read-only report of this repo; all it writes is machine-level: a `shown` marker for any fleet notice it displays, and the note every command leaves in `~/.aramid/work.jsonl` that it is running ([section 7](#fleet-health-10-readiness-and-notices)):
+A read-only report of this repo. In the repo it writes nothing, except that it creates an empty ledger (`.aramid/ledger.db`) where there is none. The rest of what it writes is machine-level: a `shown` marker for any fleet notice it displays, and the note every command leaves in `~/.aramid/work.jsonl` that it is running ([section 7](#fleet-health-10-readiness-and-notices)):
 
 ```powershell
 aramid status
@@ -781,6 +781,10 @@ A tool call an agent makes over MCP counts as a command (`mcp:aramid_check`); an
 
 Where the install cannot be locked, `--fix` refuses to upgrade the three. On Windows that is so in an install directory your account cannot write, as long as there is no `aramid.install.lock` beside the package yet (`the install cannot be locked (PermissionError)`). Run it from an account that can write there, or, with no aramid command running, upgrade the three yourself with the same interpreter: `python -P -m pip install --upgrade ruff semgrep pip-audit`. On Windows an aramid that runs from a source checkout or an editable install has no lock at all, so `--fix` there upgrades without waiting for anyone.
 
+In a Windows install directory your account cannot write, your commands take no lock either, as long as there is no `aramid.install.lock`. An updater run from an account that can write there, `--fix` included, does not see those commands. So first run an aramid command once from that account, for example `aramid hooks status`: it makes the file, and every command started afterwards takes the lock.
+
+Anyone who can open the lock (the file on Windows, the directory that holds the package elsewhere) can hold it, and so stop the commands of every user of that install. It is made for an install that one person uses.
+
 ### `aramid resolvers` — is auto-resolution actually working?
 
 ```powershell
@@ -819,7 +823,7 @@ The clearest case is `file_departed`, which clears a finding only when its file 
 aramid update-rules
 ```
 
-This is **offline by design — it performs no network fetch.** It prints the pinned upstream source (`https://semgrep.dev/p/owasp-top-ten`, with a reminder to pin a specific release tag rather than "latest"), the target vendored path on disk, and whether a ruleset is currently installed there (warning to stderr if not, since semgrep will then crash/degrade rather than silently pass clean). Exits `0` either way, or `4` when aramid is being updated ([section 3](#the-exit-code-contract)).
+This is **offline by design — it performs no network fetch.** It prints the pinned upstream source (`https://semgrep.dev/p/owasp-top-ten`, with a reminder to pin a specific release tag rather than "latest"), the target vendored path on disk, and whether a ruleset is currently installed there (warning to stderr if not, since semgrep will then crash/degrade rather than silently pass clean). Exits `0` either way, or `4` when aramid was updated, or is being updated, as it started ([section 3](#the-exit-code-contract)).
 
 ---
 
@@ -918,7 +922,7 @@ aramid schedule remove
 - **Windows** — a Task Scheduler job named `aramid-drain` (`StartWhenAvailable=true` so a missed window self-heals, an execution time limit five minutes under the interval -- 3 h 55 min at the default 4 h -- and `IgnoreNew` for overlapping runs). A task installed by 0.19.0 or earlier has a 1-hour limit, which killed an overrunning drain with no record; `aramid status` says so on its `scheduled drain:` line, and re-running `aramid schedule install` replaces it. The task runs at normal priority (`<Priority>4</Priority>`). One installed by 0.21.3 or earlier has Task Scheduler's default of 7, below normal, which every test run the drain starts inherits: a suite that passes by hand can run several times slower and time out in the drain. `aramid status` says that on the same line, and the same re-install fixes it. A re-install keeps the task's start time, so the drain stays at the hours it already ran at; a first install starts at the next local hour divisible by the interval (00:00, 04:00, 08:00, ... at the default 4 h). `status` queries it via `schtasks /Query` and prints its output, or "aramid-drain: not installed" if absent; `remove` deletes it.
 - **Linux and macOS** — one crontab line (`0 */N * * *`; an interval of 24 hours or more becomes a day-of-month step), tagged with an aramid marker so `install` replaces it and `remove` deletes it without touching anything else in your crontab. cron has no run-when-available, so a window missed while the machine was off is skipped; the next drain's catch-up sweep covers it. `status` prints `aramid schedule: installed (aramid-drain, cron)` or `aramid-drain: not installed`. macOS uses cron, not launchd.
 
-Every action exits `0` on success and `3` on failure — including `status` when nothing is installed, a failing `schtasks` call, or no `crontab` on PATH. Like any command it exits `4` when aramid is being updated ([section 3](#the-exit-code-contract)).
+Every action exits `0` on success and `3` on failure — including `status` when nothing is installed, a failing `schtasks` call, or no `crontab` on PATH. Like any command it exits `4` when aramid was updated, or is being updated, as it started ([section 3](#the-exit-code-contract)).
 
 ### Fleet health, 1.0 readiness and notices
 
@@ -1055,7 +1059,7 @@ Requirement: a pytest test stack must be detected — a real `test_*.py`, `*_tes
 
 ### `aramid mutation-score` — per-function scores and regressions
 
-Each run of the mutation consumer records, for every function it mutated, how that function's mutants fared: killed by the targeted tests (stage 1), killed by the full suite (stage 2), or survived both. `aramid mutation-score` reads that record from the ledger and prints each function's latest kill rate and any regression against an earlier run. It is a report: it changes nothing in the repo and runs nothing, it exits `0` (with or without any history), `3` on an engine error, or `4` when aramid is being updated ([section 3](#the-exit-code-contract)), and a regression never changes its exit code.
+Each run of the mutation consumer records, for every function it mutated, how that function's mutants fared: killed by the targeted tests (stage 1), killed by the full suite (stage 2), or survived both. `aramid mutation-score` reads that record from the ledger and prints each function's latest kill rate and any regression against an earlier run. It is a report: it runs nothing, and changes nothing in the repo except that it creates an empty ledger (`.aramid/ledger.db`) where there is none. It exits `0` (with or without any history), `3` on an engine error, or `4` when aramid was updated, or is being updated, as it started ([section 3](#the-exit-code-contract)), and a regression never changes its exit code.
 
 ```powershell
 aramid mutation-score
@@ -1198,7 +1202,7 @@ Prints the current autolearn mode, state file location and last-updated timestam
 aramid autolearn --rebuild
 ```
 
-Replays every registered repo's ledger events from scratch into a fresh state file, since the state is fully derived and thus always safe to rebuild. Exits `0`, or `4` when aramid is being updated ([section 3](#the-exit-code-contract)).
+Replays every registered repo's ledger events from scratch into a fresh state file, since the state is fully derived and thus always safe to rebuild. Exits `0`, or `4` when aramid was updated, or is being updated, as it started ([section 3](#the-exit-code-contract)).
 
 ### `aramid pack` — the regression attack pack
 
@@ -1317,7 +1321,7 @@ What aramid does not do, or does imperfectly, in one place. Each entry says what
 
 ### Updating aramid
 
-**An update by pip, pipx or uv does not wait for running commands.** `aramid doctor --fix`, and the maintainer's `scripts/promote_live.py`, replace packages only while no aramid command is running, and hold off the ones that start meanwhile (exit `4`, [section 3](#the-exit-code-contract)). A plain `pip install --upgrade aramid`, pipx, uv and conda know nothing of this. A gate that is running then can fail, or go on with a mix of old and new files, and so can a command that starts while the package is half written. aramid compares versions once, as a command starts: one that loaded the old version and finds the new one on disk before it begins its work stops with exit `4`, and one already at work does not. So update when no gate, drain or agent session is using aramid, and run again whatever was in progress. The agent hooks take no part either: one that starts during an update may fail once, and the agent's tool call then goes through unscreened. The rest is told in [section 6](#6-diagnostics--aramid-doctor-and-aramid-update-rules) (where `--fix` cannot lock the install, or does not) and in `CHANGELOG.md`, under *What this does not cover* of the release that brought exit code `4`.
+**An update by pip, pipx or uv does not wait for running commands.** `aramid doctor --fix`, and the maintainer's `scripts/promote_live.py`, replace packages only while no aramid command is running, and hold off the ones that start meanwhile (exit `4`, [section 3](#the-exit-code-contract)). On Windows that is not so for an aramid that runs from a source checkout or an editable install: it has no lock, so the two neither wait for its commands nor hold them off. A plain `pip install --upgrade aramid`, pipx, uv and conda know nothing of this. A gate that is running then can fail, or go on with a mix of old and new files, and so can a command that starts while the package is half written. aramid compares versions once, as a command starts: one that loaded the old version and finds the new one on disk before it begins its work stops with exit `4`, and one already at work does not. It compares only when the version on disk is a plain `N.N.N`: an update to a release candidate or a development build goes unnoticed. So update when no gate, drain or agent session is using aramid, and run again whatever was in progress. The agent hooks take no part either: one that starts during an update may fail once, and the agent's tool call then goes through unscreened. The rest is told in [section 6](#6-diagnostics--aramid-doctor-and-aramid-update-rules) (where `--fix` cannot lock the install, or does not) and in `CHANGELOG.md`, under *What this does not cover* of the release that brought exit code `4`.
 
 ### Agent surfaces
 
