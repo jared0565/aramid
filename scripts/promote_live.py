@@ -40,10 +40,16 @@ ARE the verdict for every repo here, so: aramid is reinstalled with
 `--no-deps`; any dependency version pip would change is shown first and
 refused unless named with `--allow-dep-change`; and an analyzer that ran
 before promotion and does not after, or a new `pip check` conflict, fails it.
+
+IT REFUSES WHILE A COMMAND OF THE LIVE TOOL RUNS. A command holds the lock of
+its install (`aramid.install_lock`); this takes it exclusively from before the
+install to after the last check, and installs nothing when it cannot have it.
+RELEASING.md lists what it cannot see.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -52,6 +58,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+# This checkout's lock code, never the live tool's: all of it is loaded here,
+# before any file of the live install is replaced. Standard library only, so
+# the script still needs nothing installed.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from aramid import install, install_lock, work_registry  # noqa: E402
 
 WHEEL_ASSET = "aramid-{version}-py3-none-any.whl"
 
@@ -110,6 +123,20 @@ def _drain_lock() -> Path:
     return Path.home() / ".aramid" / "drain.lock"
 
 
+def _lock_target(live_path: str | None) -> Path | None:
+    """What to lock for the live install `live_path` is in, None when no lock
+    applies there. Resolved as `install.package_dir` does it, so that this
+    script and the live commands name one lock."""
+    if not live_path:
+        return None
+    pkg = Path(live_path).resolve().parent
+    target = install.lock_target(pkg)
+    try:
+        return target if install_lock.applies(pkg) else None
+    except OSError as exc:
+        raise install_lock.Unlockable(target, exc) from exc
+
+
 def _clean_env() -> dict:
     """An environment with PYTHONPATH stripped.
 
@@ -157,6 +184,37 @@ def _live() -> tuple[str | None, str | None, bool | None]:
         return version, path, editable
     except (ValueError, TypeError):
         return None, None, None
+
+
+class LocateFailed(Exception):
+    """Whether an aramid is installed could not be found out."""
+
+
+def _located() -> str | None:
+    """The path of the installed aramid's `__init__.py`, None when none is
+    installed. For when `_live` got no answer, which an install too broken to
+    import gives as well as an absent one: this looks for the package without
+    importing it, and for its metadata when the package directory is gone."""
+    probe = (
+        "import importlib.metadata as m, importlib.util, json, os\n"
+        "spec = importlib.util.find_spec('aramid')\n"
+        "found = list(spec.submodule_search_locations or []) if spec else []\n"
+        "if not found:\n"
+        "    try:\n"
+        "        found = [str(m.distribution('aramid').locate_file('aramid'))]\n"
+        "    except m.PackageNotFoundError:\n"
+        "        pass\n"
+        "print(json.dumps(os.path.join(found[0], '__init__.py') if found else None))\n")
+    r = _run([sys.executable, "-P", "-c", probe], env=_clean_env())
+    if r.returncode != 0:
+        raise LocateFailed
+    try:
+        path = json.loads(r.stdout.strip())
+    except ValueError:
+        raise LocateFailed from None
+    if path is not None and not isinstance(path, str):
+        raise LocateFailed
+    return path
 
 
 def _not_promoted(path: str | None, editable: bool | None, repo: Path) -> str | None:
@@ -317,7 +375,9 @@ def main() -> int:
         return 3
     print(f"release sha256: {digest}")
 
-    with tempfile.TemporaryDirectory() as tmp:
+    # `hold` gets the install lock below and lets it go after the last check, or
+    # on any way out before that.
+    with contextlib.ExitStack() as hold, tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         r = _run(["gh", "release", "download", tag, "--pattern", asset, "--dir", str(out)])
         if r.returncode != 0:
@@ -368,11 +428,33 @@ def main() -> int:
                   f"  to accept it, re-run with: {flags}", file=sys.stderr)
             return 3
         # A drain runs the LIVE tool; swapping packages under it can hand it a
-        # half-installed one. (A running gate in another repo is not detected:
-        # check for one by hand -- see RELEASING.md.)
+        # half-installed one. A drain of an aramid from before the install lock
+        # shows only here.
         if _drain_lock().exists():
             print(f"\nrefusing: a drain is running ({_drain_lock()} exists).\n"
                   f"  Promotion swaps the packages it is running; wait for it to finish.",
+                  file=sys.stderr)
+            return 3
+
+        try:
+            live_path = cur_path or _located()
+            target = _lock_target(live_path)
+            if target is not None:
+                hold.enter_context(install_lock.exclusive_at(target, "promotion"))
+            elif live_path and Path(live_path).resolve().parent.is_dir():
+                print("no lock applies to the live install; continuing")
+            else:
+                print("no installed aramid to lock; continuing")
+        except LocateFailed:
+            print("\nrefusing: could not find out whether an aramid is installed;"
+                  " without that nothing can be locked", file=sys.stderr)
+            return 3
+        except install_lock.Busy as exc:
+            print(f"\nrefusing: aramid is running: {work_registry.describe(exc.holders)}",
+                  file=sys.stderr)
+            return 3
+        except install_lock.Unlockable as exc:
+            print(f"\nrefusing: the live install cannot be locked ({exc.target}): {exc.error}",
                   file=sys.stderr)
             return 3
 
@@ -386,55 +468,55 @@ def main() -> int:
                 print(f"\ninstall failed\n{r.stdout}\n{r.stderr}", file=sys.stderr)
                 return 3
 
-    new_version, new_path, new_editable = _live()
-    print(f"\nlive now : {new_version}")
-    print(f"           {new_path}")
+        new_version, new_path, new_editable = _live()
+        print(f"\nlive now : {new_version}")
+        print(f"           {new_path}")
 
-    # Post-verify, all of it. Version alone would pass for an editable
-    # install of a checkout that happens to carry the same __version__ --
-    # which is exactly the state this script exists to keep out -- and the
-    # same predicate the pre-check used decides here, so the two cannot drift.
-    if new_version != args.version:
-        print(f"\nFAILED: expected {args.version}, got {new_version}", file=sys.stderr)
-        return 3
-    problem = _not_promoted(new_path, new_editable, repo)
-    if problem:
-        print(f"\nFAILED: {problem}.\n  Consumers would not be running the released wheel.",
-              file=sys.stderr)
-        return 3
+        # Post-verify, all of it. Version alone would pass for an editable
+        # install of a checkout that happens to carry the same __version__ --
+        # which is exactly the state this script exists to keep out -- and the
+        # same predicate the pre-check used decides here, so the two cannot drift.
+        if new_version != args.version:
+            print(f"\nFAILED: expected {args.version}, got {new_version}", file=sys.stderr)
+            return 3
+        problem = _not_promoted(new_path, new_editable, repo)
+        if problem:
+            print(f"\nFAILED: {problem}.\n  Consumers would not be running the released wheel.",
+                  file=sys.stderr)
+            return 3
 
-    # Do the analyzers every consumer's gate runs still RUN? A tool that ran
-    # before and does not now was broken by this promotion; one that was
-    # already broken is reported, not blamed.
-    tools_after = _probe_tools()
-    if not tools_after:
-        print("\nFAILED: could not check that the analyzers still run (the probe\n"
-              "  through the live install failed). Check semgrep, ruff and pip-audit\n"
-              "  by hand before treating this promotion as done.", file=sys.stderr)
-        return 3
-    broken = []
-    # Every required tool, not just the ones the answer named: an answer that
-    # omits a tool is not evidence it runs (llm-review, 2026-10-02).
-    for name in PROBED_TOOLS:
-        ok, detail = tools_after.get(name, (None, "not reported by the probe"))
-        if ok:
-            continue
-        before = tools_before.get(name)
-        if before is not None and before[0] is not True:
-            print(f"WARNING: {name} did not run before promotion either: {detail}")
-        else:
-            broken.append(f"{name}: {detail}")
-    conflicts_after = _pip_check()
-    if conflicts_after is None:
-        # "Could not check" is not "clean", the same rule as the tool probe.
-        broken.append("pip check: could not run after install")
-    new_conflicts = sorted((conflicts_after or set()) - (conflicts_before or set()))
-    if broken or new_conflicts:
-        lines = "\n".join(f"  {line}" for line in [*broken, *new_conflicts])
-        print(f"\nFAILED: promotion broke what consumers run:\n{lines}\n"
-              f"  Roll back whatever pip changed (see above) before any gate runs.",
-              file=sys.stderr)
-        return 3
+        # Do the analyzers every consumer's gate runs still RUN? A tool that ran
+        # before and does not now was broken by this promotion; one that was
+        # already broken is reported, not blamed.
+        tools_after = _probe_tools()
+        if not tools_after:
+            print("\nFAILED: could not check that the analyzers still run (the probe\n"
+                  "  through the live install failed). Check semgrep, ruff and pip-audit\n"
+                  "  by hand before treating this promotion as done.", file=sys.stderr)
+            return 3
+        broken = []
+        # Every required tool, not just the ones the answer named: an answer that
+        # omits a tool is not evidence it runs (llm-review, 2026-10-02).
+        for name in PROBED_TOOLS:
+            ok, detail = tools_after.get(name, (None, "not reported by the probe"))
+            if ok:
+                continue
+            before = tools_before.get(name)
+            if before is not None and before[0] is not True:
+                print(f"WARNING: {name} did not run before promotion either: {detail}")
+            else:
+                broken.append(f"{name}: {detail}")
+        conflicts_after = _pip_check()
+        if conflicts_after is None:
+            # "Could not check" is not "clean", the same rule as the tool probe.
+            broken.append("pip check: could not run after install")
+        new_conflicts = sorted((conflicts_after or set()) - (conflicts_before or set()))
+        if broken or new_conflicts:
+            lines = "\n".join(f"  {line}" for line in [*broken, *new_conflicts])
+            print(f"\nFAILED: promotion broke what consumers run:\n{lines}\n"
+                  f"  Roll back whatever pip changed (see above) before any gate runs.",
+                  file=sys.stderr)
+            return 3
 
     print(f"\nOK. Consumers now run {args.version}.")
     print("Do not announce it on the agent channel (RELEASING.md): consumers learn of\n"

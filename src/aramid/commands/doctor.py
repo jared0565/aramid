@@ -40,7 +40,7 @@ import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from aramid import toolpath
+from aramid import install_lock, toolpath, work_registry
 from aramid.runners import clippy as clippy_runner
 from aramid.runners import deps as deps_runner
 from aramid.runners import eslint as eslint_runner
@@ -1086,17 +1086,33 @@ def agent_launch_lines(root: Path) -> list[str]:
             for name in toolpath.cwd_shadows(root, "python")]
 
 
-def _fix_pip_toolchain() -> None:
+def _fix_pip_toolchain() -> bool:
     """`pip install` the owned pip toolchain into the CURRENT interpreter
     (never a different one -- doctor repairs the interpreter it is itself
-    running under)."""
+    running under). False, with nothing installed, when the install lock is
+    not to be had: a running gate may be using these packages.
+    `install_lock.Refused` is `cli.main`'s to answer, not this function's."""
     # S603 justification: `sys.executable` is this process's own
     # interpreter path and OWNED_PIP_TOOLCHAIN is the hardcoded tuple
     # ("ruff", "semgrep", "pip-audit") declared above -- no external input
     # reaches this argv. `pip install`-ing aramid's own owned toolchain is
     # exactly what `doctor --fix` is for.
-    subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", *OWNED_PIP_TOOLCHAIN],  # noqa: S603
-                   check=False)
+    # `-P`: doctor runs in the repo it is judging, where a `pip.py` would
+    # otherwise run in pip's place.
+    try:
+        with install_lock.exclusive("doctor --fix"):
+            subprocess.run([sys.executable, "-P", "-m", "pip", "install", "--upgrade",  # noqa: S603
+                            *OWNED_PIP_TOOLCHAIN], check=False)
+    except install_lock.Busy as exc:
+        print("aramid: doctor: not upgrading the toolchain while other aramid commands are running: "
+              f"{work_registry.describe(exc.holders)}. Run this again when they have finished.",
+              file=sys.stderr)
+        return False
+    except install_lock.Unlockable as exc:
+        print("aramid: doctor: not upgrading the toolchain: the install cannot be locked "
+              f"({type(exc.error).__name__})", file=sys.stderr)
+        return False
+    return True
 
 
 def _gitleaks_platform_key() -> str | None:
@@ -1591,12 +1607,17 @@ def cmd_doctor(root: Path, fix: bool = False, during_init: bool = False) -> int:
     skipped, replaced by a status saying so. A diagnostic tool that dies on
     the one input it should diagnose is worse than one that never had the
     feature -- matching this module's existing probe_enforcement/
-    probe_providers fail-open convention."""
+    probe_providers fail-open convention.
+
+    Also returns 3, where it would otherwise return 0, when `--fix` was asked
+    to repair the pip toolchain and refused (`_fix_pip_toolchain`): a repair
+    that did not happen is not a clean run."""
     statuses = probe_toolchain(root)
 
+    fix_refused = False
     if fix:
         if any(not statuses[name].present for name in OWNED_PIP_TOOLCHAIN):
-            _fix_pip_toolchain()
+            fix_refused = _fix_pip_toolchain() is False
         if not statuses["gitleaks"].present or _own_gitleaks_off_pin(statuses["gitleaks"]):
             _fix_gitleaks()
         statuses = probe_toolchain(root)
@@ -1769,6 +1790,12 @@ def cmd_doctor(root: Path, fix: bool = False, during_init: bool = False) -> int:
         print("aramid: doctor: all BLOCK-tier TOOLS present, but see the "
               "warning(s) above -- not every BLOCK-tier gate has something "
               "to run here.")
-        return 0
-    print("aramid: doctor: all BLOCK-tier tools present.")
+    else:
+        print("aramid: doctor: all BLOCK-tier tools present.")
+    if fix_refused:
+        # Flushed, so that this stays the last line where both streams go to
+        # one file or pipe.
+        sys.stdout.flush()
+        print("aramid: doctor: the toolchain was NOT upgraded (see above); exit 3.", file=sys.stderr)
+        return 3
     return 0

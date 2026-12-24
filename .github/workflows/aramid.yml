@@ -146,9 +146,11 @@ jobs:
 
       # Dogfood: run aramid's own gate against this repo as the CI backbone.
       # Exit-code contract (see docs/superpowers/specs/2026-07-12-aramid-phase1-design.md):
-      #   0 = pass, 1 = blocking finding, 2 = degraded (a tool errored/unavailable),
-      #   3 = engine error. --strict remaps 2 and 3 onto 1 so CI treats "couldn't
-      #   tell" the same as "failed" instead of silently passing.
+      #   0 = pass, 1 = blocking verdict, 2 = degraded (a tool errored/unavailable),
+      #   3 = engine error, 4 = not run, because aramid was updated, or is being
+      #   updated, as the step started. --strict remaps 2 onto 1 so CI treats
+      #   "couldn't tell" the same as "failed" instead of silently passing; 3 and 4
+      #   fail the step as they are.
       - name: Run aramid gate (--all --strict --json)
         run: python -P -m aramid check --all --strict --json
 

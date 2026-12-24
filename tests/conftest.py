@@ -9,15 +9,19 @@ registry). Autouse-patch the seam to a per-test tmp_path; individual tests
 that seed state simply call autolearn.save_state(...) and hit the same
 patched location.
 """
+import functools
 import os
 import shutil
+import subprocess
+import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 import aramid
-from aramid import autolearn, config, fleet, leftovers, registry, toolpath
+from aramid import autolearn, config, fleet, install, leftovers, registry, toolpath
 from aramid.providers import spend
 
 
@@ -225,8 +229,9 @@ def _isolated_handover_key(tmp_path, monkeypatch):
     Set via ENV VAR, like the fleet store above, so a spawned child sees it
     too: tests/integration/test_agent_hook_cli.py runs the SessionStart hook
     in a real `python -m aramid` child, which must verify a handover the test
-    wrote in-process with the same key. (No test spawns `aramid handover`
-    itself.) A later `monkeypatch.setenv` still wins."""
+    wrote in-process with the same key. (The one test that spawns `aramid
+    handover write` gives it an empty body, which it refuses.) A later
+    `monkeypatch.setenv` still wins."""
     monkeypatch.setenv("ARAMID_HANDOVER_KEY_FILE", str(tmp_path / "handover.key"))
 
 
@@ -354,3 +359,124 @@ def checkout_env() -> dict[str, str]:
     prior = env.get("PYTHONPATH")
     env["PYTHONPATH"] = str(src_root) + (os.pathsep + prior if prior else "")
     return env
+
+
+@pytest.fixture
+def lock_here(tmp_path, monkeypatch) -> Path:
+    """Make this checkout look installed in `tmp_path / "site"`, for tests of
+    the install lock in this process. Returns the lock target there."""
+    site = tmp_path / "site"
+    pkg = site / "aramid"
+    pkg.mkdir(parents=True)
+    target = install.lock_target(pkg)       # before it is patched
+    meta = site / f"aramid-{aramid.__version__}.dist-info"
+    monkeypatch.setattr(install, "package_dir", lambda: pkg)
+    monkeypatch.setattr(install, "lock_target", lambda *a, **k: target)
+    monkeypatch.setattr(install, "dist_info_dir", lambda *a, **k: meta)
+    monkeypatch.setattr(install, "installed_version", lambda *a, **k: aramid.__version__)
+    return target
+
+
+# Takes the lock the way a command (shared) or an updater (exclusive) does, and
+# keeps it until a line or end of input arrives. The child imports
+# aramid.install_lock itself: this file must not.
+_HOLDER = """
+import sys
+from aramid import install, install_lock
+fd = install_lock.try_{how}(install.lock_target())
+if fd is None:
+    print("refused", flush=True)
+    sys.exit(3)
+print("held", flush=True)
+sys.stdin.readline()
+install_lock.release(fd)
+"""
+
+
+class _ScratchInstall:
+    """A copy of aramid that a child process imports as an installed one."""
+
+    def __init__(self, root: Path):
+        self._root = root
+        self._repos = 0
+        self.holders: list[subprocess.Popen] = []
+        self.site = root / "site"
+        source = Path(aramid.__file__).resolve().parent
+        shutil.copytree(source, self.site / "aramid", ignore=shutil.ignore_patterns("__pycache__"))
+        self._meta = self.site / f"aramid-{aramid.__version__}.dist-info"
+        self._meta.mkdir()
+        self._write_metadata(aramid.__version__)
+        self.env = dict(os.environ)
+        prior = self.env.get("PYTHONPATH")
+        self.env["PYTHONPATH"] = str(self.site) + (os.pathsep + prior if prior else "")
+        self.target = install.lock_target(self.site / "aramid")
+
+    def _write_metadata(self, version: str) -> None:
+        (self._meta / "METADATA").write_text(f"Name: aramid\nVersion: {version}\n", encoding="utf-8")
+
+    def set_version(self, v: str) -> None:
+        self._meta = self._meta.rename(self.site / f"aramid-{v}.dist-info")
+        self._write_metadata(v)
+
+    def hide_metadata(self) -> None:
+        # pip's own name for a directory it is replacing
+        self._meta = self._meta.rename(self.site / ("~" + self._meta.name[1:]))
+
+    def repo(self) -> Path:
+        self._repos += 1
+        r = self._root / f"scratch-repo-{self._repos}"
+        r.mkdir()
+        for a in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"],
+                  ["config", "user.name", "t"]):
+            subprocess.run(["git", *a], cwd=r, check=True, capture_output=True, timeout=60)
+        (r / "aramid.toml").write_text("schema_version = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=r, check=True, capture_output=True, timeout=60)
+        subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=r, check=True, capture_output=True,
+                       timeout=60)
+        return r
+
+    def run(self, *args: str, cwd: Path) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-P", "-m", "aramid", *args], env=self.env, cwd=cwd,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=120)
+
+    def holder(self, how: str) -> subprocess.Popen:
+        """A child that holds the lock, `how` being "shared" or "exclusive".
+        End it with `p.stdin.close(); p.wait(30)`."""
+        p = subprocess.Popen([sys.executable, "-P", "-c", _HOLDER.format(how=how)], env=self.env,
+                             cwd=self._root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             text=True, encoding="utf-8", errors="replace")
+        self.holders.append(p)
+        first: list[str] = []
+        reader = threading.Thread(target=lambda: first.append(p.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(30)
+        said = first[0].strip() if first else None
+        if said != "held":
+            p.kill()
+            p.wait(10)
+            reader.join(10)
+            raise AssertionError(f"the {how} holder did not get the lock; it said {said!r}")
+        return p
+
+
+@pytest.fixture
+def scratch_install(tmp_path):
+    """For tests with child processes: `site` holds a copy of the package and
+    its metadata, `env` makes a child import it, `target` is its lock target."""
+    scratch = _ScratchInstall(tmp_path)
+    yield scratch
+    # A test that failed part way must not leave a child waiting on its input.
+    # Every step is tried whatever the others did, all the kills first, and the
+    # first failure is raised at the end.
+    failures = []
+    steps = [p.kill for p in scratch.holders]
+    for p in scratch.holders:
+        steps += [functools.partial(p.wait, 10), p.stdin.close, p.stdout.close]
+    for step in steps:
+        try:
+            step()
+        except (OSError, subprocess.TimeoutExpired) as e:
+            failures.append(e)
+    if failures:
+        raise failures[0]

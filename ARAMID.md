@@ -24,8 +24,23 @@ aramid check --gate pre-push --all --strict --json    # pre-push tier
 
 | Gate | Budget | Scope | Tools | Failure mode |
 |---|---|---|---|---|
-| pre-commit | `[timeouts].pre_commit` (default 10s) | staged files | gitleaks, ruff (security rules) | fail-open |
+| pre-commit | `[timeouts].pre_commit` (default 10s) | staged files | gitleaks, ruff (security rules) | fail-open, except for exit code 4 (below) |
 | pre-push | `[timeouts].pre_push` (default 300s) | changed files | gitleaks, ruff, semgrep, eslint, clippy, typecheck, dependency audit, tests | fail-closed |
+
+**Exit code 4: run it again.** A gate that exits `4` did not run, because
+aramid was updated, or was being updated, as it started. It stops the commit
+or the push, says so in one line, and records nothing. This says nothing about
+the change, which was not checked: run the same git command again, once the
+update has finished. Do not pass `--no-verify`. The commands listed below can
+exit `4` for the same reason, and an MCP tool answers with an error that says
+whether to try again in a minute or to reconnect the server.
+
+Two cases are for the operator: tell them what the message says, and leave it
+to them. If `aramid was updated` comes back when you run the command again, do
+not reinstall aramid yourself, whatever the message says: it is shared by every
+repository on this machine. If `aramid is being updated` does not end, the
+update may be stuck: the message names the process when it can, and ending that
+process frees the lock at once (the pip it started may have to be ended too).
 
 Budgets are named rather than fixed here because a repo can raise them in
 `aramid.toml`, and this file is regenerated from a template that cannot see

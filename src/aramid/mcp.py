@@ -13,6 +13,11 @@ per line; `initialize` handshake (echo a supported requested version,
 else answer our latest), `notifications/initialized` expected but not
 required, `ping` -> {}, `tools/list` -> the registry in one page (cursor
 ignored), `tools/call` -> {content: [{type: "text", ...}], isError}.
+Every tool call runs inside the install guard (install_lock.guard): while
+aramid is being updated the answer is such a result with isError true, saying
+so, and no handler runs. The same once it has been updated under this server,
+except for the tools in NO_COMPARE, which still run and compare the versions
+themselves.
 Unknown REQUESTS get -32601 (or -32602 for an unknown tool); unknown
 NOTIFICATIONS are silently tolerated -- a method without an id must
 never be answered.
@@ -51,14 +56,21 @@ import io
 import json
 import os
 import sys
+from pathlib import Path
 
-from aramid import __version__
+# Loaded now, not at the first tool call: after a replacement that import would
+# bring new files into the old server, and in the middle of one it could fail.
+from aramid import __version__, install, install_lock, work_registry  # noqa: F401
 from aramid.mcp_errors import InvalidParams as _InvalidParams
 
 SUPPORTED_PROTOCOL_VERSIONS = (
     "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 SERVER_INFO = {"name": "aramid", "version": __version__}
+
+# Tools that compare the loaded and the installed version themselves, and answer
+# when the two differ. They still take the lock.
+NO_COMPARE = ("aramid_version",)
 
 
 def _result(id_, result: dict) -> dict:
@@ -73,8 +85,9 @@ def _error(id_, code: int, message: str) -> dict:
 def handle_message(msg: dict, tools: dict) -> dict | None:
     """One JSON-RPC message in, one response out (None for notifications).
 
-    Pure protocol logic -- no I/O -- so the whole surface is testable
-    in-process; serve() owns the pipes.
+    No pipe I/O -- so the whole surface is testable in-process; serve() owns
+    the pipes. A tool call takes the install lock and is listed in the work
+    registry.
     """
     method = msg.get("method")
     id_ = msg.get("id")
@@ -117,14 +130,33 @@ def handle_message(msg: dict, tools: dict) -> dict | None:
         if not isinstance(arguments, dict):
             return _error(id_, -32602,
                           "Invalid params: arguments must be an object")
-        try:
-            return _result(id_, spec["handler"](None, arguments))
-        except _InvalidParams as exc:
-            return _error(id_, -32602, str(exc))
-        except Exception:
-            return _error(id_, -32603,
-                          "Internal error while executing the tool")
+        return _call_tool(id_, name, spec["handler"], arguments)
     return _error(id_, -32601, f"Method not found: {method}")
+
+
+def _call_tool(id_, name: str, handler, arguments: dict) -> dict:
+    command = "mcp:" + name
+    try:
+        with install_lock.guard(command, compare=name not in NO_COMPARE):
+            with work_registry.running(command, _cwd(), lock=install_lock.registry_lock()):
+                try:
+                    return _result(id_, handler(None, arguments))
+                except _InvalidParams as exc:
+                    return _error(id_, -32602, str(exc))
+                except Exception:
+                    return _error(id_, -32603,
+                                  "Internal error while executing the tool")
+    except install_lock.Refused as exc:
+        # A tool result, not a protocol error: the agent is to read it and act.
+        return _result(id_, {"content": [{"type": "text", "text": f"aramid: {install_lock.mcp_message(exc)}"}],
+                             "isError": True})
+
+
+def _cwd() -> Path | None:
+    try:
+        return Path.cwd()
+    except OSError:                       # the directory has been deleted
+        return None
 
 
 def _protect_stdout() -> io.TextIOWrapper:

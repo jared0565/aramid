@@ -169,6 +169,10 @@ changes nothing for consumers until you promote it.
 python scripts/promote_live.py 0.3.1 --confirm
 ```
 
+Run it from a clean working tree at the release you promote. The script uses
+the lock code of this checkout (`src/aramid`), not that of the live tool, so an
+unfinished edit there would decide whether the live install may be replaced.
+
 Without `--confirm` it resolves the release, downloads the wheel and verifies
 its sha256 against the digest GitHub recorded, then stops without installing —
 so the rehearsal exercises the part that can actually be wrong.
@@ -192,10 +196,22 @@ semgrep for every repo on this machine from 04:50Z to 06:46Z on 2026-10-02,
 while the script printed OK. Before passing `--allow-dep-change`, check that
 the new version has a wheel for this platform.
 
-It refuses while a drain runs (`~/.aramid/drain.lock` exists). It does not
-detect another repo's gate: check that none is running before `--confirm`,
-because swapping packages under a running gate can hand it a half-installed
-tool.
+It refuses while a drain runs (`~/.aramid/drain.lock` exists), and while any
+command of the live aramid holds the install lock, in whichever repo; it names
+that command when it can. Swapping packages under a running gate can hand it a
+half-installed tool. The script holds the lock itself until its last check has
+finished, so a command that starts during a promotion exits 4: run it again.
+Where the live install cannot be locked (on Windows, an install directory you
+cannot write, as long as there is no `aramid.install.lock` beside the package
+yet), the script refuses and says so.
+
+Before `--confirm`, still check by hand that none of these is running, because
+the script cannot see them:
+
+- a command of an aramid from before the lock. So always check before the FIRST
+  promotion onto a version that has it;
+- an analyzer that a gate left running after it ended;
+- an MCP server started by an aramid from before the lock.
 
 ### Two aramids share this machine, and they must not converge
 

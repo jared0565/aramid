@@ -10,12 +10,16 @@ error" tier), so `python -m aramid bogus-command` and a genuinely crashed
 engine report the same code, never a bare argparse 2. `-h`/`--help`
 (`SystemExit(0)`) and `--version` are the only paths that exit 0 without
 dispatching to a subcommand.
+
+Every subcommand but `agent-hook` runs under the install lock. When aramid is
+being updated, or was updated after this process loaded its code, the
+subcommand is not run and the exit code is 4 (`install_lock.EXIT_UPDATED`).
 """
 import argparse
 import sys
 from pathlib import Path
 
-from aramid import __version__
+from aramid import __version__, install_lock, work_registry
 from aramid.commands.agent_hook import cmd_agent_hook
 from aramid.commands.autolearn_cmd import cmd_autolearn
 from aramid.commands.arm import cmd_arm
@@ -151,7 +155,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=("exit codes: 0 every popped item fully consumed; 2 a consumer degraded or "
                 "raised, or a repo could not be probed (the rest completed); 3 engine "
                 "error -- another drain holds the lock, the registry is unusable, or "
-                "[drain].cpu_cores is set and cannot be applied."))
+                "[drain].cpu_cores is set and cannot be applied; 4 aramid was updated, "
+                "or is being updated, as the drain started: nothing was drained, run it "
+                "again."))
     drain_scope = p_drain.add_mutually_exclusive_group()
     drain_scope.add_argument("--all", action="store_true", help="drain every registered repo")
     drain_scope.add_argument("--repo", default=None, help="drain a single repo (default: .)")
@@ -359,6 +365,13 @@ def _repo_root_of(cwd: Path) -> Path:
     return top
 
 
+def _guarded(command: str) -> bool:
+    """Does this command hold the install lock? The one place that decides, so
+    a new command does without being added here. An agent hook does not: it runs
+    before every tool call and must stay fast."""
+    return command != "agent-hook"
+
+
 def main(argv: list[str] | None = None) -> int:
     _force_utf8_on_redirect()
     parser = build_parser()
@@ -376,10 +389,21 @@ def main(argv: list[str] | None = None) -> int:
         print("aramid: no command", file=sys.stderr)
         return 3
 
-    root = Path.cwd()
-    if args.command not in _OWN_ROOT_COMMANDS:
-        root = _repo_root_of(root)
+    if not _guarded(args.command):
+        return _dispatch(args, Path.cwd())
+    try:
+        with install_lock.guard(args.command):
+            root = Path.cwd()
+            if args.command not in _OWN_ROOT_COMMANDS:
+                root = _repo_root_of(root)
+            with work_registry.running(args.command, root, lock=install_lock.registry_lock()):
+                return _dispatch(args, root)
+    except install_lock.Refused as exc:
+        print(f"aramid: {install_lock.cli_message(exc)}", file=sys.stderr)
+        return install_lock.EXIT_UPDATED
 
+
+def _dispatch(args: argparse.Namespace, root: Path) -> int:
     if args.command == "init":
         return cmd_init(Path(args.path), discover=args.discover)
 
