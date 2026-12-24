@@ -1,4 +1,5 @@
 """The install lock's two platform arms, both run on whatever machine this is."""
+import ctypes
 import errno
 import os
 import types
@@ -25,11 +26,13 @@ class FakeK32:
         self.calls, self.ok = [], ok
 
     def LockFileEx(self, handle, flags, reserved, low, high, overlapped):
-        self.calls.append(("lock", handle, flags, low, high))
+        at = overlapped._obj
+        self.calls.append(("lock", handle, flags, reserved, low, high, at.Offset, at.OffsetHigh))
         return self.ok
 
     def UnlockFileEx(self, handle, reserved, low, high, overlapped):
-        self.calls.append(("unlock", handle, low, high))
+        at = overlapped._obj
+        self.calls.append(("unlock", handle, reserved, low, high, at.Offset, at.OffsetHigh))
         return True
 
 
@@ -92,10 +95,11 @@ def test_windows_it_is_one_byte_at_offset_zero_failing_at_once(target, monkeypat
     fake = FakeK32()
     windows(monkeypatch, fake)
     a, b = install_lock.try_shared(target), install_lock.try_exclusive(target)
-    assert fake.calls == [("lock", 77, 1, 1, 0), ("lock", 77, 1 | 2, 1, 0)]
+    # handle, flags, reserved, length low and high, offset low and high
+    assert fake.calls == [("lock", 77, 1, 0, 1, 0, 0, 0), ("lock", 77, 1 | 2, 0, 1, 0, 0, 0)]
     install_lock.release(a)
     install_lock.release(b)
-    assert fake.calls[2:] == [("unlock", 77, 1, 0), ("unlock", 77, 1, 0)] and closed(a) and closed(b)
+    assert fake.calls[2:] == [("unlock", 77, 0, 1, 0, 0, 0)] * 2 and closed(a) and closed(b)
 
 
 def test_windows_a_lock_violation_is_none_and_any_other_failure_is_an_error(target, monkeypatch):
@@ -106,6 +110,20 @@ def test_windows_a_lock_violation_is_none_and_any_other_failure_is_an_error(targ
     with pytest.raises(OSError):
         install_lock.try_exclusive(target)
     assert closed(fds[0])
+
+
+@pytest.mark.parametrize("arm", [posix, windows])
+def test_an_attempt_that_fails_some_other_way_still_closes_the_descriptor(target, monkeypatch, arm):
+    fds = []
+
+    def fail(fd_or_handle, *a):
+        raise RuntimeError("boom")
+    arm(monkeypatch, types.SimpleNamespace(LOCK_SH=1, LOCK_EX=2, LOCK_NB=4, flock=fail, LockFileEx=fail))
+    real = os.open
+    monkeypatch.setattr(install_lock.os, "open", lambda *a: fds.append(real(*a)) or fds[-1])
+    with pytest.raises(RuntimeError):
+        install_lock.try_exclusive(target)
+    assert len(fds) == 1 and closed(fds[0])
 
 
 def test_the_byte_locked_on_windows_is_the_first_one():
@@ -178,7 +196,11 @@ def test_the_windows_seams_ask_windows(monkeypatch):
     monkeypatch.setattr(install_lock.ctypes, "WinDLL", DLL, raising=False)
     k = install_lock._k32()
     assert (k.name, k.use_last_error) == ("kernel32", True)
-    assert k.LockFileEx.argtypes and k.UnlockFileEx.argtypes
+    # A handle is pointer-sized: a 32-bit type would cut it on 64-bit Windows.
+    handle, dword = ctypes.c_void_p, ctypes.c_uint32
+    overlapped = ctypes.POINTER(install_lock._Overlapped)
+    assert k.LockFileEx.argtypes == [handle, dword, dword, dword, dword, overlapped]
+    assert k.UnlockFileEx.argtypes == [handle, dword, dword, dword, overlapped]
     monkeypatch.setattr(install_lock, "msvcrt", types.SimpleNamespace(get_osfhandle=lambda fd: fd + 1000),
                         raising=False)
     assert install_lock._handle(3) == 1003
