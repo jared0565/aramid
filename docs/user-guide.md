@@ -99,8 +99,8 @@ aramid init path\to\workspace --discover
 
 | Hook | Command it runs | Exit-code behavior |
 |---|---|---|
-| `pre-commit` | `ARAMID_HOOK=pre-commit "$INTERP" -P -m aramid check --gate pre-commit` (falls back to `ARAMID_HOOK=pre-commit py -3 -P -m aramid check --gate pre-commit`) | Remaps `{2,3} → 0` — **fail-open**, always |
-| `pre-push` | `ARAMID_PUSH_REMOTE="$1" ARAMID_HOOK=pre-push "$INTERP" -P -m aramid check --gate pre-push` (same `py -3 -P` fallback; with `[hooks].pre_push_match_ci = true` the argv is that of CI's pre-push-tier step, `--gate pre-push --all --strict`; see [section 10](#10-ci-integration)) | Remaps `2 → 0`; `1` and `3` pass through and block — **fail-closed** (an engine that couldn't run didn't run gitleaks, so it must not silently let the push through). Under `pre_push_match_ci` nothing is remapped. |
+| `pre-commit` | `ARAMID_HOOK=pre-commit "$INTERP" -P -m aramid check --gate pre-commit` (falls back to `ARAMID_HOOK=pre-commit py -3 -P -m aramid check --gate pre-commit`) | Remaps `{2,3} → 0` — **fail-open**; `1` and `4` pass through and block |
+| `pre-push` | `ARAMID_PUSH_REMOTE="$1" ARAMID_HOOK=pre-push "$INTERP" -P -m aramid check --gate pre-push` (same `py -3 -P` fallback; with `[hooks].pre_push_match_ci = true` the argv is that of CI's pre-push-tier step, `--gate pre-push --all --strict`; see [section 10](#10-ci-integration)) | Remaps `2 → 0`; `1`, `3` and `4` pass through and block — **fail-closed** (an engine that couldn't run didn't run gitleaks, so it must not silently let the push through). Under `pre_push_match_ci` nothing is remapped. |
 | `post-commit` | `"$INTERP" -P -m aramid triage HEAD --budget 15 >/dev/null 2>&1 \|\| true` | Always exits `0` from the shim's perspective — fully fail-open, a commit is never blocked or made noisy by triage |
 
 Two parts of those commands are load-bearing, and a shim missing either one is not the shim `init` wrote:
@@ -303,14 +303,15 @@ Two details of the mechanism:
 | `1` | BLOCK — a genuine gate finding (or a `--strict` remap) |
 | `2` | degraded / WARN — a tool skipped or timed out, nothing genuinely BLOCK-tier fired |
 | `3` | engine or config error (crash, bad args, missing prerequisite, refusal) |
+| `4` | aramid was updated, or is being updated, as this command started. Nothing was run and nothing was recorded. Run it again. |
 
 A degraded tool is listed with its reason -- `skipped (degraded tools):` then `  - gitleaks (timeout after 120 s)`, `  - semgrep (not found)`, or `  - ruff (crashed (exit 2))` -- and the same `{tool: reason}` map is written to the run's `run_finished` row as `degraded` (empty when every selected tool ran) and to `check --json` as `degraded_reasons`. A tool that timed out also says so in its own log under `.aramid/logs/`, which used to be empty for exactly that case. One entry there is not a tool. `  - non-utf8-names (1 file not handed to any tool: name not valid UTF-8: caf\xe9.py)` means the run left that file out, because no tool can be handed a name that is not valid UTF-8 (Linux allows one). It degrades the run like a skipped tool, so `--strict` refuses it. Renaming the file ends it.
 
 Layered on top of that base contract:
 
 - `check --strict` remaps `2` → `1` (CI mode — no soft states); `3` is already a hard failure and passes through unchanged.
-- The **pre-commit hook shim** remaps `{2,3} → 0` (always fail-open).
-- The **pre-push hook shim** remaps `2 → 0`; `1` and `3` pass through and block (fail-closed).
+- The **pre-commit hook shim** remaps `{2,3} → 0` (fail-open); `1` and `4` pass through and block.
+- The **pre-push hook shim** remaps `2 → 0`; `1`, `3` and `4` pass through and block (fail-closed).
 - Any malformed CLI invocation (`aramid` with no command, an unknown subcommand, a bad flag) is remapped to exit `3` at the top level, so a broken invocation reads the same as a genuinely crashed engine, never a bare argparse `2`.
 
 ---
@@ -1362,7 +1363,7 @@ The rule for JSON output is stated where `check --json` is written (`reporter.py
 | Part | What it covers | Guarded by |
 |---|---|---|
 | CLI commands and flags | every subcommand, option, choice and positional of `aramid` ([knowledge base, section 4](knowledge-base.md#4-cli-command-reference)) | pinned: `tests/unit/test_cli_surface.py` |
-| Exit codes | `0` pass, `1` BLOCK, `2` degraded, `3` engine or config error ([section 3](#the-exit-code-contract)), and each command's own codes ([knowledge base, section 5](knowledge-base.md#5-exit-code-reference)) | promised. Some codes are covered by per-command tests, for example `tests/unit/test_cli_main.py` (a malformed invocation exits `3`) and `tests/unit/test_check_hook_stdin.py` (`--strict` turns `2` into `1`). `test_cli_surface.py` checks only that every top-level command has a row in the knowledge base's exit-code table. No test checks that table against the code, and no single test freezes it, so the table is not guaranteed to be complete. |
+| Exit codes | `0` pass, `1` BLOCK, `2` degraded, `3` engine or config error, `4` not run because aramid was or is being updated ([section 3](#the-exit-code-contract)), and each command's own codes ([knowledge base, section 5](knowledge-base.md#5-exit-code-reference)) | promised. Some codes are covered by per-command tests, for example `tests/unit/test_cli_main.py` (a malformed invocation exits `3`) and `tests/unit/test_check_hook_stdin.py` (`--strict` turns `2` into `1`). `test_cli_surface.py` checks only that every top-level command has a row in the knowledge base's exit-code table. No test checks that table against the code, and no single test freezes it, so the table is not guaranteed to be complete. |
 | `check --json` | the top-level keys, every finding's keys (the `Finding` fields plus `escalated_by_ratchet` and `verdict_before_ratchet`), the keys of a `refs_moved` and a `stale_overrides` entry, and `schema_version` 1 ([section 4, `check --json` keys](#check---json-keys)) | pinned: `tests/unit/test_reporter_json_surface.py`; `tests/unit/test_user_guide_check_json_keys.py` checks section 4's table against the report, both ways |
 | Ledger statuses | `open`, `fixed`, `overridden`, `historical`, `rotated`, `not_a_secret`, `unreachable`, `superseded`, `out_of_scope`, `pending_retest` | pinned: `tests/unit/test_ledger_status_enum.py` |
 | `aramid.toml` keys | every key aramid reads, with its type, and the keys of an `[[llm.ladder]]` entry ([knowledge base, section 2](knowledge-base.md#2-configuration-reference)) | pinned: `tests/unit/test_config_keys_surface.py` |

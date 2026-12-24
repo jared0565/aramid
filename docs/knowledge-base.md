@@ -637,24 +637,27 @@ The agent-harness hook endpoint (Claude Code) that `aramid init` registers in `.
 | `1` | BLOCK — a genuine gate finding, or a `--strict` remap |
 | `2` | degraded/WARN — a tool degraded but nothing genuinely BLOCK-tier fired; also doctor's "BLOCK-tier tool missing" signal |
 | `3` | engine/config error — crash, bad args, missing prerequisite, refusal |
+| `4` | aramid was updated, or is being updated, as this command started. Nothing was run and nothing was recorded. Run it again. |
 
 ### Remap layers
 
 1. **`--strict`** (`aramid check`): remaps `2` → `1`; `3` passes through unchanged (an engine or config error is already a hard failure). Applied after the fresh-clone downgrade.
 2. **Git hook shims** (`hooks.py`):
-   - `pre-commit` shim: `{2,3} → 0` (always fail-open).
-   - `pre-push` shim: `2 → 0`; `1` and `3` pass through and block (fail-closed).
-   - `post-commit` shim: always exits `0` regardless of the underlying `triage` exit (fully fail-open).
+   - `pre-commit` shim: `{2,3} → 0` (fail-open); `1` and `4` pass through and block.
+   - `pre-push` shim: `2 → 0`; `1`, `3` and `4` pass through and block (fail-closed).
+   - `post-commit` shim: always exits `0` regardless of the underlying `triage` exit (fully fail-open), so a triage refused with `4` is silent.
 3. **CLI argv failures** (`cli.py main`): any argparse `SystemExit` other than `0` is remapped to `3`.
 4. **`check` fresh-ledger downgrade**: at `--gate pre-push` with no existing baseline, if the only reason `exit_code==1` was the ratchet's own WARN→BLOCK escalation (no genuine BLOCK finding, no degraded BLOCK-tier tool), downgrades to `0` (or `2` if something degraded). In CI every checkout is a fresh ledger (`.aramid/` is gitignored), so this applies to EVERY CI pre-push-tier step and the ratchet cannot fail a step by rc alone (the pre-commit tier and `--gate all` never ratchet); the `--json` report carries `fresh_ledger_baseline: true` and `grandfathered: [ids]` when it applied (both keys always present, `false`/`[]` otherwise) — read them, or persist `.aramid/` between runs (interop rounds 149 s3 / 150). The report also carries `run_id` and `recorded` (both always present); `recorded: false` is a `--no-record` run, whose id matches no ledger row (round 155 s3). In a linked `git worktree` whose main checkout has a baseline, only the escalated ids the main checkout's ledger already knows (`Ledger.known_ids`, read from a copy) are grandfathered; if any is left the exit code stays `1` and `grandfathered` lists the rest. A main ledger that cannot be read grandfathers nothing (`check._main_checkout_known`).
 
 ### Per-command exit codes
 
+Every command except `aramid agent-hook`, `--version` and `--help` can also exit `4` (above): it is refused before it does anything.
+
 | Command | Exit codes |
 |---|---|
 | `aramid check` | the global engine contract above: `0` clean, `1` BLOCK, `2` degraded/WARN, `3` engine or config error, after the remap layers (`--strict`, the fresh-ledger downgrade) |
 | `aramid status` | `0` for every state it reports, healthy or not; `3` when the config or the ledger cannot be loaded (engine error), which still prints `aramid status:` and a pending handover's line first |
-| `aramid rebaseline` (no `--yes`) | `3` always (reports what would be discarded) |
+| `aramid rebaseline` (no `--yes`) | always `3` (reports what would be discarded), or `4`, above |
 | `aramid doctor` | Checked in this order (`commands/doctor.py` `cmd_doctor`): `2` if a BLOCK-tier tool (gitleaks, semgrep) is missing or a detected or configured test suite's tool cannot be resolved; else `3` if `aramid.toml` cannot be parsed (the test-toolchain probe is then skipped, so a missing test tool cannot be seen); else `2` if the repo is configured but not enforced, a relocated shim behind another tool's hook is stale or missing, aramid is installed editable while any repo is registered, or `.claude/settings.json` or `.mcp.json` carries a tampered aramid entry; else `0`, including when the only problems are WARN rows (a missing WARN-tier tool such as ruff or pip-audit, a config-key warning, a test gate with nothing to run). |
 | `aramid schedule` | `3` on unknown action, a non-zero `schtasks` result, a failed `crontab` write, or `crontab` missing from `PATH`; `status` returns `3` when the job is not installed |
 | `aramid drain` | `0` ok; `2` degraded (some repo/consumer failed, rest completed; `--dry-run` too, when it could not probe a repo); `3` if the lock is already held (real drain, not dry-run), `[drain].cpu_cores` is set and cannot be applied (dry-run too), or the registry is unusable (unreadable, or written by a newer aramid -- before 0.19.0 that case read as an empty registry and exited `0`); `0` also when no repos are registered/given |
@@ -666,8 +669,8 @@ The agent-harness hook endpoint (Claude Code) that `aramid init` registers in `.
 | `aramid ledger resolve --out-of-scope` | `3` if id unknown, tool is a producer/consumer, status isn't exactly `open`, the tool is NOT selected (use `mark-unreachable`), the tool has no suffix scope, the runner still examines the path, or `--out-of-scope`/`--reason` is missing. Several ids per launch: every id is attempted and the exit is the worst of them |
 | `aramid ledger resolve --fixed` | `3` if id unknown, the finding is not an `llm-review` finding or not `open` (a `fixed` one closed by `--fixed` without red proof takes `--red-proof` afterwards; `3` if it already carries red proof, or the commit or test differs from the close's), it is a confirmed critical and `--red-proof` is missing, the commit is unknown, not in HEAD's history or older than the finding, a tracked file has uncommitted changes, the test does not exit `0` at HEAD, red proof cannot be shown, more than one id is given, or `--test`/`--reason` is missing. `--fixed` with `--out-of-scope`, and `--test` or `--red-proof` without `--fixed`, are also `3` |
 | `aramid override` | `3` if the finding is BLOCK-tier (refused), or the finding is `unreachable` or `out_of_scope` (nothing to override), or `superseded` (its line was rewritten -- the refusal names the finding that replaced it) |
-| `aramid hooks` | `0`; `3` when `install` finds `init.templateDir` already pointing at a directory that is not aramid's (refused, nothing written). `remove` and `status` always `0` -- `status` reports "not installed" with `0`, unlike `schedule status`. The refusal was `2` before 0.19.0 |
-| `aramid fleet` | always `0`, including when the verdict or policy cannot be read (one stderr line) -- a report has nothing to block |
+| `aramid hooks` | `0`; `3` when `install` finds `init.templateDir` already pointing at a directory that is not aramid's (refused, nothing written). `remove` and `status` always `0`, or `4`, above -- `status` reports "not installed" with `0`, unlike `schedule status`. The refusal was `2` before 0.19.0 |
+| `aramid fleet` | always `0`, including when the verdict or policy cannot be read (one stderr line), or `4`, above -- a report has nothing to block |
 | `aramid fleet deregister` | `0` once the repo is removed; `3` when the target names no registered repo or more than one, or the registry cannot be rewritten |
 | `aramid notices` | `0`; `3` for an id the channel has never seen (`show`, `ack`) or an internal failure. `ack` of an already-acked id is `0` |
 | `aramid handover` | `0`; `2` for a refusal (run outside a git repository whose root holds `aramid.toml`, `write` of an empty body, of a body or author holding a lone surrogate, or of a body whose file would exceed 1 MiB, a second `write` without `--replace`, an unsafe or non-directory `.aramid`, a symlinked handover file at `done`, a corrupt key, an unreadable `--file`, or an OS error from `write` or `done`); `3` when `show` finds a pending file that cannot be delivered as verified (the body, if it parsed, prints under a `NOT VERIFIED` header) |
@@ -678,8 +681,8 @@ The agent-harness hook endpoint (Claude Code) that `aramid init` registers in `.
 | `aramid ledger` (bare) | `3` (usage line) |
 | `aramid arm` | `3` if `aramid.toml` doesn't exist yet |
 | `aramid init` / `uninstall` | `3` if not inside a git repo; `init` also `3` if a BLOCK-tier tool is missing (doctor gate); `uninstall` also `3`, after every other step, when the registry is unreadable or was written by a newer aramid (it is left as it is) |
-| `aramid autolearn` | always `0` |
-| `aramid update-rules` | always `0` |
+| `aramid autolearn` | always `0`, or `4`, above |
+| `aramid update-rules` | always `0`, or `4`, above |
 | `aramid --version` / `-h`/`--help` | `0` |
 | no subcommand | `3` |
 | unknown/malformed subcommand or flags | `3` (remapped from argparse's `2`) |

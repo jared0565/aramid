@@ -4,7 +4,7 @@ Commands hold it shared and whatever replaces the package holds it exclusively.
 The system drops it when its holder dies, so there is never anything stale to
 clean up. One try, no waiting: the caller decides what a refusal means.
 
-Standard library only, for the reason given in `install`.
+Standard library and `aramid.install` only, for the reason given there.
 """
 from __future__ import annotations
 
@@ -14,11 +14,16 @@ import os
 import sys
 from pathlib import Path
 
+import aramid
+from aramid import install
+
 _WIN = sys.platform == "win32"
 if _WIN:
     import msvcrt
 else:
     import fcntl
+
+EXIT_UPDATED = 4            # the exit code of a refused command
 
 _FAIL_IMMEDIATELY = 1       # LOCKFILE_FAIL_IMMEDIATELY
 _EXCLUSIVE = 2              # LOCKFILE_EXCLUSIVE_LOCK
@@ -117,3 +122,72 @@ def release(fd: int) -> None:
             fcntl.flock(fd, fcntl.LOCK_UN)
     with contextlib.suppress(*_BAD_FD):
         os.close(fd)
+
+
+class Refused(Exception):
+    """The command must not run: the install is being replaced (``"updating"``)
+    or was replaced after this process loaded its code (``"updated"``)."""
+
+    def __init__(self, kind: str, version: str | None = None, holder: str | None = None):
+        super().__init__(kind, version, holder)
+        self.kind, self.version, self.holder = kind, version, holder
+
+
+def cli_message(exc: Refused) -> str:
+    if exc.kind == "updated":
+        return (f"aramid was updated to {exc.version}; run this again. If this repeats,"
+                " the install is inconsistent: reinstall aramid.")
+    if exc.holder is not None:
+        return f"aramid is being updated by {exc.holder}; run this again when it has finished"
+    return "aramid is being updated; run this again"
+
+
+def applies(pkg_dir: Path | None = None) -> bool:
+    """Is there a lock for the aramid at `pkg_dir` (default: this one)?"""
+    pkg = install.package_dir() if pkg_dir is None else pkg_dir
+    if not pkg.is_dir():
+        return False
+    if not _WIN:
+        return True
+    # A source checkout has neither, so no lock file ever appears in its tree.
+    # Whoever replaces the package creates the file first, so it is there while
+    # the metadata directory is gone.
+    return install.lock_target(pkg).exists() or install.dist_info_dir(pkg) is not None
+
+
+# The descriptor `guard` holds the lock with, None when it holds none.
+_held: int | None = None
+
+
+@contextlib.contextmanager
+def guard(command: str, *, compare: bool = True):
+    """Hold the lock shared for the block, or raise `Refused` before it starts.
+
+    `command` names what is about to run. `compare=False` leaves out the check
+    that the version on disk is the one this process loaded. A lock that cannot
+    be opened or taken for any other reason than an update never stops a
+    command. Entered again while it holds the lock, it does nothing."""
+    global _held
+    if _held is not None:
+        yield
+        return
+    if applies():
+        try:
+            fd = try_shared(install.lock_target())
+        except OSError:
+            pass
+        else:
+            if fd is None:
+                raise Refused("updating")
+            _held = fd
+    try:
+        # After the lock is taken: from here on nothing can replace the package.
+        if compare:
+            on_disk = install.installed_version()
+            if on_disk is not None and on_disk != aramid.__version__:
+                raise Refused("updated", on_disk)
+        yield
+    finally:
+        fd, _held = _held, None
+        if fd is not None:
+            release(fd)
