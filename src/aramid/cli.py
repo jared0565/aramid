@@ -19,7 +19,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from aramid import __version__, install_lock
+from aramid import __version__, install_lock, work_registry
 from aramid.commands.agent_hook import cmd_agent_hook
 from aramid.commands.autolearn_cmd import cmd_autolearn
 from aramid.commands.arm import cmd_arm
@@ -394,7 +394,8 @@ def main(argv: list[str] | None = None) -> int:
             root = Path.cwd()
             if args.command not in _OWN_ROOT_COMMANDS:
                 root = _repo_root_of(root)
-            return _dispatch(args, root)
+            with work_registry.running(args.command, root, lock=install_lock.registry_lock()):
+                return _dispatch(args, root)
     except install_lock.Refused as exc:
         print(f"aramid: {install_lock.cli_message(exc)}", file=sys.stderr)
         return install_lock.EXIT_UPDATED

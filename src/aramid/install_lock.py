@@ -4,7 +4,8 @@ Commands hold it shared and whatever replaces the package holds it exclusively.
 The system drops it when its holder dies, so there is never anything stale to
 clean up. One try, no waiting: the caller decides what a refusal means.
 
-Standard library and `aramid.install` only, for the reason given there.
+Standard library and aramid's light modules only (`install`, `work_registry`),
+for the reason `install` gives.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import sys
 from pathlib import Path
 
 import aramid
-from aramid import install
+from aramid import install, work_registry
 
 _WIN = sys.platform == "win32"
 if _WIN:
@@ -155,6 +156,15 @@ def applies(pkg_dir: Path | None = None) -> bool:
     return install.lock_target(pkg).exists() or install.dist_info_dir(pkg) is not None
 
 
+def registry_lock() -> Path | None:
+    """The lock a command is listed under in the work registry; None from a
+    source checkout, which lists nothing."""
+    try:
+        return install.lock_target() if install.dist_info_dir() is not None else None
+    except OSError:
+        return None
+
+
 # The descriptor `guard` holds the lock with, None when it holds none.
 _held: int | None = None
 
@@ -171,13 +181,19 @@ def guard(command: str, *, compare: bool = True):
     if _held is not None:
         yield
         return
+    refused_at = None
     try:
         if applies():
-            _held = try_shared(install.lock_target())
+            target = install.lock_target()
+            _held = try_shared(target)
             if _held is None:
-                raise Refused("updating")
+                refused_at = target
     except OSError:
         pass
+    # Outside the `try`: no trouble in finding a name may read as lock trouble
+    # and let the command run.
+    if refused_at is not None:
+        raise Refused("updating", holder=work_registry.exclusive_holder(work_registry._now(), lock=refused_at))
     try:
         # Only now: while this command holds the lock, an updater that takes it
         # cannot start after the check. A plain `pip install` takes none and can.

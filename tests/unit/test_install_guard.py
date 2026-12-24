@@ -5,7 +5,7 @@ import contextlib
 
 import pytest
 
-from aramid import cli, hooks, install, install_lock
+from aramid import cli, hooks, install, install_lock, work_registry
 from aramid.models import Gate
 
 
@@ -217,3 +217,47 @@ def test_every_hook_tier_fails_on_exit_four(gate, match_ci):
     lines = hooks._exit_case_lines(gate, match_ci)
     assert '  *) exit "$status" ;;' in lines
     assert not any("4" in ln for ln in lines if ln.strip().endswith("exit 0 ;;"))
+
+
+def test_a_refusal_names_the_exclusive_holder_the_registry_knows(lock_here, monkeypatch):
+    monkeypatch.setattr(install_lock, "try_shared", lambda target: None)
+    monkeypatch.setattr(work_registry, "exclusive_holder", lambda now, *, lock: "doctor --fix (pid 7)")
+    with pytest.raises(install_lock.Refused) as caught:
+        with install_lock.guard("status"):
+            raise AssertionError("the body ran")
+    assert caught.value.holder == "doctor --fix (pid 7)"
+
+
+def test_a_command_is_listed_only_from_a_real_install(lock_here, monkeypatch):
+    seen = []
+
+    @contextlib.contextmanager
+    def running(command, repo, *, lock, mode="shared"):
+        seen.append((command, lock))
+        yield
+    monkeypatch.setattr(work_registry, "running", running)
+    monkeypatch.setattr(cli, "_repo_root_of", lambda cwd: cwd)
+    monkeypatch.setattr(cli, "_dispatch", lambda args, root: 0)
+    cli.main(["status"])
+    cli.main(["agent-hook", "no-such-event"])
+    monkeypatch.setattr(install, "dist_info_dir", lambda pkg_dir=None: None)
+    cli.main(["status"])
+    assert seen == [("status", lock_here), ("status", None)]
+
+
+def test_trouble_with_the_registry_does_not_turn_a_refusal_into_a_run(lock_here, monkeypatch):
+    def unreadable(now):
+        raise OSError("the store is gone")
+    refuse_at(monkeypatch, None)
+    monkeypatch.setattr(work_registry, "entries", unreadable)
+    with pytest.raises(install_lock.Refused) as caught:
+        with install_lock.guard("status"):
+            raise AssertionError("the body ran")
+    assert (caught.value.kind, caught.value.holder) == ("updating", None)
+
+
+def test_an_install_that_cannot_be_looked_at_is_not_listed(monkeypatch):
+    def dist_info_dir(pkg_dir=None):
+        raise PermissionError("no access")
+    monkeypatch.setattr(install, "dist_info_dir", dist_info_dir)
+    assert install_lock.registry_lock() is None

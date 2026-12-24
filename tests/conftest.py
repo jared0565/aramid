@@ -229,8 +229,9 @@ def _isolated_handover_key(tmp_path, monkeypatch):
     Set via ENV VAR, like the fleet store above, so a spawned child sees it
     too: tests/integration/test_agent_hook_cli.py runs the SessionStart hook
     in a real `python -m aramid` child, which must verify a handover the test
-    wrote in-process with the same key. (No test spawns `aramid handover`
-    itself.) A later `monkeypatch.setenv` still wins."""
+    wrote in-process with the same key. (The one test that spawns `aramid
+    handover write` gives it an empty body, which it refuses.) A later
+    `monkeypatch.setenv` still wins."""
     monkeypatch.setenv("ARAMID_HANDOVER_KEY_FILE", str(tmp_path / "handover.key"))
 
 
