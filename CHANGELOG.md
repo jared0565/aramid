@@ -22,16 +22,17 @@ a lead, not a fact.
 
 ### Added
 
-- **An update by `aramid doctor --fix` or by `scripts/promote_live.py` no
-  longer catches a running aramid command.** Each command, and each tool call
+- **`aramid doctor --fix` and `scripts/promote_live.py` no longer replace
+  packages under a running aramid command.** Each command, and each tool call
   over MCP, marks the installed aramid as in use while it runs, with a lock of
   the operating system that ends with the process, so nothing stale is left to
   clean up. Those two replace packages only while nobody else uses the install,
   and a command that starts meanwhile stops with exit code `4` instead of
-  running on half-replaced files. The marking costs a command less than 10 ms
-  (measured on Windows).
-  **A plain `pip install --upgrade aramid`, pipx, uv and conda do not take part
-  in this**; see *What this does not cover*.
+  running on half-replaced files. `doctor --fix` replaces the analyzers (ruff,
+  semgrep, pip-audit), not aramid itself; `scripts/promote_live.py` is the
+  maintainer's way to install a release. The marking costs a command less than
+  10 ms (measured on Windows). **A plain `pip install --upgrade aramid`, pipx,
+  uv and conda do not take part in this**; see *What this does not cover*.
 - **A command that has loaded one version of aramid, and finds another on disk
   before it begins its work, stops too**, with the same exit code, however the
   update was made.
@@ -55,11 +56,12 @@ a lead, not a fact.
 - **Exit codes: there is a new one, `4`.** It means that aramid was updated, or
   is being updated, as the command started. Nothing was run and nothing was
   recorded: no ledger entry, no fleet row, and no report from `check --json`.
-  Run the same command again. It comes with one line on stderr: `aramid: aramid
-  is being updated by doctor --fix (pid 4242); run this again when it has
-  finished` (or `aramid: aramid is being updated; run this again`), or `aramid:
-  aramid was updated to <version>; run this again. If this repeats, the install
-  is inconsistent: reinstall aramid.` Every command can answer it except
+  (The one exception is `doctor --fix`, below.) Run the same command again. It
+  comes with one line on stderr: `aramid: aramid is being updated by
+  doctor --fix (pid 4242); run this again when it has finished` (or `aramid:
+  aramid is being updated; run this again`), or `aramid: aramid was updated to
+  <version>; run this again. If this repeats, the install is inconsistent:
+  reinstall aramid.` Every command can answer it except
   `aramid agent-hook`, `--version` and `--help`, so also those documented until
   now as always exiting `0`. **Both hooks let it stop you**, the pre-commit hook
   included, which lets a commit through on exit `2` and `3`: the gate did not
@@ -71,7 +73,8 @@ a lead, not a fact.
   names the command and says to run it again later. It then exits `3` where it
   would have exited `0`; a tool that is still missing and blocks is still `2`.
   The gitleaks download is not held back. `--fix` itself exits `4` when
-  another update of aramid began or finished while it ran.
+  another update of aramid began or finished while it ran; the three may have
+  been upgraded by then, and running it again settles it.
 - **`scripts/promote_live.py` refuses while a command of the live aramid is
   running**, in whichever repo, names it if it can, and installs nothing. Once it
   starts, every other command exits `4` until its last check has finished. It
@@ -90,15 +93,17 @@ a lead, not a fact.
   does not wait for running commands, and nothing holds other commands off
   while it works. A gate that is running then can fail, or go on with a mix of
   old and new files; a command that starts while the package is half written
-  can do the same. A command that had loaded the old version before the new one
-  was in place stops with exit `4`. Update when no gate, drain or agent session
-  is using aramid.
+  can do the same. The version is compared once, as a command starts: one that
+  loaded the old version and finds the new one on disk before it begins its
+  work stops with exit `4`, and one already at work does not. Update when no
+  gate, drain or agent session is using aramid.
 - **A reinstall of the same version** made that way. The version is all a
   command can compare, and it has not changed.
 - **Commands started by 0.22.0 or earlier**, which includes any that run while
   you upgrade to this release.
-- **MCP servers started by 0.22.0 or earlier.** They check nothing, and go on
-  answering, partly from the new files, until the session is restarted.
+- **MCP servers started by 0.22.0 or earlier.** Only their `aramid_version`
+  tool, where they have it, notices an update. The others go on answering,
+  possibly partly from the new files, until the session is restarted.
 - **The agent hooks**, so that they stay fast. One may fail once during an
   update, and the agent's tool call then goes through unscreened.
 - **An analyzer that a gate started and that outlives it.** It does not count as
@@ -112,7 +117,9 @@ a lead, not a fact.
 - **On Windows, a source checkout or an editable install.** Neither takes the
   lock.
 - **The post-commit triage.** Its hook always exits `0` and prints nothing, so a
-  triage stopped by exit `4` leaves that commit unscored without a word.
+  triage stopped by exit `4` says nothing. A drain scores the commit if it runs
+  before a later commit is scored; after that the commit is passed over, unless
+  you run `aramid triage <commit>`.
 - **The first moments of a command, about 0.4 s, while Python loads it.** If
   `doctor --fix` or `scripts/promote_live.py` begins just then, the command does
   no work, but it may fail with a Python import error and exit `1`, which stops
