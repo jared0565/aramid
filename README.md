@@ -117,6 +117,7 @@ list`). In a log or CI step the same line is written afresh at most every
 | 1 | blocking verdict — real findings, or (pre-push only) degraded BLOCK-tier tooling |
 | 2 | pass-but-degraded — a WARN-tier tool was skipped or timed out |
 | 3 | engine or config error |
+| 4 | not run: aramid was updated, or is being updated, as the command started — run it again |
 
 `--strict` (CI mode) remaps 2 onto 1, so a run that "couldn't tell" fails the build
 the same as a run that found something; 3 is already a failure and keeps its own

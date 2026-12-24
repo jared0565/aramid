@@ -12,6 +12,117 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+No dependency changed. `ARAMID.md`, which `aramid init` writes, changed (it
+explains the new exit code `4`), so re-run `aramid init` in each repo; until
+then `aramid status` names the file on its `files:` line. The git hooks did not
+change. When you upgrade to this release, let running aramid commands finish
+first, and restart your agent sessions afterwards: what an older aramid started
+has none of the protection below. Anything measured against an older version is
+a lead, not a fact.
+
+### Added
+
+- **An update by `aramid doctor --fix` or by `scripts/promote_live.py` no
+  longer catches a running aramid command.** Each command, and each tool call
+  over MCP, marks the installed aramid as in use while it runs, with a lock of
+  the operating system that ends with the process, so nothing stale is left to
+  clean up. Those two replace packages only while nobody else uses the install,
+  and a command that starts meanwhile stops with exit code `4` instead of
+  running on half-replaced files. The marking costs a command less than 10 ms
+  (measured on Windows).
+  **A plain `pip install --upgrade aramid`, pipx, uv and conda do not take part
+  in this**; see *What this does not cover*.
+- **A command that has loaded one version of aramid, and finds another on disk
+  before it begins its work, stops too**, with the same exit code, however the
+  update was made.
+- **An MCP server from before an update says so.** Its tools used to go on
+  answering from the old version until the session ended. Now a tool called
+  after an update runs nothing and answers `aramid: aramid was updated to
+  <version>; reconnect this server from /mcp, or restart the session`.
+  `aramid_version` still answers, with the same advice. A tool called while one
+  of the two above is replacing packages answers `aramid: aramid is being
+  updated; try again in a minute`.
+- **Two files you may notice.** On Windows an empty `aramid.install.lock`
+  appears beside the installed package. Leave it there; pip does not know it,
+  so it stays behind when you uninstall aramid, and can be deleted then. In
+  `~/.aramid`, `work.jsonl` lists the commands that are running or ran lately
+  (name, repo, process id, and the session id in a Claude Code session), so that
+  a refusal can name what is in the way. It stays on your machine and is kept
+  small.
+
+### Changed
+
+- **Exit codes: there is a new one, `4`.** It means that aramid was updated, or
+  is being updated, as the command started. Nothing was run and nothing was
+  recorded: no ledger entry, no fleet row, and no report from `check --json`.
+  Run the same command again. It comes with one line on stderr: `aramid: aramid
+  is being updated by doctor --fix (pid 4242); run this again when it has
+  finished` (or `aramid: aramid is being updated; run this again`), or `aramid:
+  aramid was updated to <version>; run this again. If this repeats, the install
+  is inconsistent: reinstall aramid.` Every command can answer it except
+  `aramid agent-hook`, `--version` and `--help`, so also those documented until
+  now as always exiting `0`. **Both hooks let it stop you**, the pre-commit hook
+  included, which lets a commit through on exit `2` and `3`: the gate did not
+  run, and running `git commit` or `git push` again is all it takes. A script
+  that treats every exit code it does not know as a failure needs no change.
+- **`aramid doctor --fix` does not upgrade ruff, semgrep and pip-audit while
+  another aramid command is running.** It upgrades them, as before, only when
+  one is missing. If a command is in the way it installs none of the three,
+  names the command and says to run it again later. It then exits `3` where it
+  would have exited `0`; a tool that is still missing and blocks is still `2`.
+  The gitleaks download is not held back. `--fix` itself exits `4` when
+  another update of aramid began or finished while it ran.
+- **`scripts/promote_live.py` refuses while a command of the live aramid is
+  running**, in whichever repo, names it if it can, and installs nothing. Once it
+  starts, every other command exits `4` until its last check has finished. It
+  also refuses when it cannot lock the live install, or cannot find out whether
+  there is one. `RELEASING.md` lists what it cannot see.
+
+### Fixed
+
+- **`aramid doctor --fix` no longer runs a `pip.py` from your repo.** It started
+  pip as `python -m pip` in the repo it was checking, where Python prefers a
+  file of that name to the real pip. It now passes `-P`.
+
+### What this does not cover
+
+- **An update by pip, pipx, uv or conda**, which is how most people update. It
+  does not wait for running commands, and nothing holds other commands off
+  while it works. A gate that is running then can fail, or go on with a mix of
+  old and new files; a command that starts while the package is half written
+  can do the same. A command that had loaded the old version before the new one
+  was in place stops with exit `4`. Update when no gate, drain or agent session
+  is using aramid.
+- **A reinstall of the same version** made that way. The version is all a
+  command can compare, and it has not changed.
+- **Commands started by 0.22.0 or earlier**, which includes any that run while
+  you upgrade to this release.
+- **MCP servers started by 0.22.0 or earlier.** They check nothing, and go on
+  answering, partly from the new files, until the session is restarted.
+- **The agent hooks**, so that they stay fast. One may fail once during an
+  update, and the agent's tool call then goes through unscreened.
+- **An analyzer that a gate started and that outlives it.** It does not count as
+  a running command.
+- **On Windows, an install directory your account cannot write**, and on any
+  system a file system that cannot lock. Commands run there as before and still
+  compare the versions, but `doctor --fix` and `scripts/promote_live.py` refuse
+  every time. `doctor --fix` used to work there. Run it from an account that can
+  write the directory, or, with no aramid command running, upgrade the tools
+  yourself: `python -P -m pip install --upgrade ruff semgrep pip-audit`.
+- **On Windows, a source checkout or an editable install.** Neither takes the
+  lock.
+- **The post-commit triage.** Its hook always exits `0` and prints nothing, so a
+  triage stopped by exit `4` leaves that commit unscored without a word.
+- **The first moments of a command, about 0.4 s, while Python loads it.** If
+  `doctor --fix` or `scripts/promote_live.py` begins just then, the command does
+  no work, but it may fail with a Python import error and exit `1`, which stops
+  a commit or a push, instead of exit `4`. Run it again.
+- **An install that an interrupted pip left without its `aramid-*.dist-info`
+  directory, or with two.** There is no version to compare then, and nothing
+  reports it yet.
+- **macOS and network file systems have not been measured.** macOS takes the
+  same lock as Linux; the measurements were made on Windows and Linux.
+
 ## [0.22.0] — 2026-12-23
 
 No dependency changed. `aramid init` now writes a second session-start hook

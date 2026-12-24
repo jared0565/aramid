@@ -194,7 +194,7 @@ the new version has a wheel for this platform.
 
 It refuses while a drain runs (`~/.aramid/drain.lock` exists), and while any
 command of the live aramid holds the install lock, in whichever repo; it names
-that command. Swapping packages under a running gate can hand it a
+that command when it can. Swapping packages under a running gate can hand it a
 half-installed tool. The script holds the lock itself until its last check has
 finished, so a command that starts during a promotion exits 4: run it again.
 Where the live install cannot be locked (on Windows, an install directory you
