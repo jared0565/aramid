@@ -143,6 +143,14 @@ def cli_message(exc: Refused) -> str:
     return "aramid is being updated; run this again"
 
 
+def mcp_message(exc: Refused) -> str:
+    """`cli_message` for the MCP server, which goes on running: it must be
+    reconnected to load the new version."""
+    if exc.kind == "updated":
+        return f"aramid was updated to {exc.version}; reconnect this server from /mcp, or restart the session"
+    return "aramid is being updated; try again in a minute"
+
+
 def applies(pkg_dir: Path | None = None) -> bool:
     """Is there a lock for the aramid at `pkg_dir` (default: this one)?"""
     pkg = install.package_dir() if pkg_dir is None else pkg_dir
