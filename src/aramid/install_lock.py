@@ -193,7 +193,10 @@ def guard(command: str, *, compare: bool = True):
     # Outside the `try`: no trouble in finding a name may read as lock trouble
     # and let the command run.
     if refused_at is not None:
-        raise Refused("updating", holder=work_registry.exclusive_holder(work_registry._now(), lock=refused_at))
+        holder = None
+        with contextlib.suppress(Exception):
+            holder = work_registry.exclusive_holder(work_registry._now(), lock=refused_at)
+        raise Refused("updating", holder=holder)
     try:
         # Only now: while this command holds the lock, an updater that takes it
         # cannot start after the check. A plain `pip install` takes none and can.

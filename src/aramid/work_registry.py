@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import time
@@ -28,8 +29,10 @@ from aramid import handover, storefile, toolpath
 FILE = "work.jsonl"
 KEEP_S = 1800               # how long a run that ended is still told about
 MAX_RUN_S = 86_400          # an unfinished one older than this is not believed
-MAX_BYTES = 262_144
+MAX_AHEAD_S = 300           # nor a time further in the future than this
+MAX_BYTES = 262_144         # a larger file is cut down
 MAX_TEXT = 200
+MAX_NAMED = 5               # the holders `describe` names
 
 _now = time.time
 _WIN = sys.platform == "win32"
@@ -40,6 +43,37 @@ _LISTING_TIMEOUT_S = 10
 
 def _path() -> Path:
     return storefile.store_dir() / FILE
+
+
+def _size() -> int:
+    """The size of the registry, 0 when there is none. OSError when something
+    else is in its place: opening a named pipe waits for ever, so every read
+    and every write asks here first."""
+    try:
+        found = os.stat(_path())
+    except FileNotFoundError:
+        return 0
+    if not stat.S_ISREG(found.st_mode):
+        raise OSError(f"{_path()} is not a regular file")
+    return found.st_size
+
+
+def _tail(size: int) -> bytes:
+    """The whole lines among the last ``2 * MAX_BYTES`` bytes of a registry of
+    `size` bytes. Every command reads it, so what it costs has a limit."""
+    length = min(size, 2 * MAX_BYTES)
+    if not length:
+        return b""
+    with open(_path(), "rb") as f:
+        f.seek(size - length)
+        data = f.read(length)
+    # Cut in front, the first line is only the end of one.
+    return data if length == size else data.partition(b"\n")[2]
+
+
+def _append(line: dict) -> None:
+    _size()                                     # raises when it must not be opened
+    storefile.append_line(_path(), line)
 
 
 def _is_worker(value: object) -> bool:
@@ -82,11 +116,13 @@ def _needed(data: bytes, now: float) -> dict[str, tuple[dict, list[bytes]]]:
     """By id: each entry still worth telling about, with the lines it came from."""
     found: dict[str, tuple[dict, list[bytes]]] = {}
     for raw in data.split(b"\n"):
+        if not raw.startswith(b"{"):
+            continue
         try:
             line = json.loads(raw)
         except (ValueError, RecursionError):
             continue
-        run_id = line.get("id") if isinstance(line, dict) else None
+        run_id = line.get("id")
         if not isinstance(run_id, str) or not run_id:
             continue
         if line.get("kind") == "start":
@@ -101,27 +137,29 @@ def _needed(data: bytes, now: float) -> dict[str, tuple[dict, list[bytes]]]:
                 lines[1:] = [raw]
 
     def wanted(entry: dict) -> bool:
-        if entry["finished"] is not None:
-            return now - entry["finished"] <= KEEP_S
-        return now - entry["started"] <= MAX_RUN_S
+        started, finished = entry["started"], entry["finished"]
+        last, keep = (started, MAX_RUN_S) if finished is None else (finished, KEEP_S)
+        return max(started, last) - now <= MAX_AHEAD_S and now - last <= keep
     return {run_id: pair for run_id, pair in found.items() if wanted(pair[0])}
 
 
 def _prune(now: float) -> None:
-    """Rewrite a file that has grown large with only the lines still needed. A
-    line another process appends meanwhile can be lost."""
-    path = _path()
-    if path.stat().st_size <= MAX_BYTES:
+    """Rewrite a file that has grown large with only the lines still needed."""
+    path, size = _path(), _size()
+    if size <= MAX_BYTES:
         return
-    data = path.read_bytes()
-    kept = b"".join(raw + b"\n" for _, lines in _needed(data, now).values() for raw in lines)
-    if len(kept) >= len(data):
+    kept = b"".join(raw + b"\n" for _, lines in _needed(_tail(size), now).values() for raw in lines)
+    if len(kept) >= size:
         return
     tmp = path.with_name(f"{FILE}.{os.getpid()}.tmp")
     try:
         tmp.touch(mode=0o600)                   # as `append_line` creates the file
         tmp.write_bytes(kept)
-        os.replace(tmp, path)                   # on Windows refused while another process has it open
+        # Another command may have appended since the read; the next one to
+        # start cuts the file down instead. A line appended between this look
+        # and the move is still lost.
+        if _size() == size:
+            os.replace(tmp, path)               # on Windows refused while another process has it open
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -138,7 +176,7 @@ def running(command: str, repo: Path | None, *, lock: Path | None, mode: str = "
         _prune(_now())
     with contextlib.suppress(Exception):
         worker = os.environ.get("CLAUDE_CODE_SESSION_ID")
-        storefile.append_line(_path(), {
+        _append({
             "kind": "start", "id": run_id, "pid": os.getpid(), "cmd": command,
             "repo": None if repo is None else str(repo), "worker": worker if _is_worker(worker) else None,
             "lock": str(lock), "mode": mode, "at": _now()})
@@ -146,14 +184,14 @@ def running(command: str, repo: Path | None, *, lock: Path | None, mode: str = "
         yield
     finally:
         with contextlib.suppress(Exception):
-            storefile.append_line(_path(), {"kind": "end", "id": run_id, "at": _now()})
+            _append({"kind": "end", "id": run_id, "at": _now()})
 
 
 def entries(now: float) -> list[dict]:
     """The runs still worth telling about, oldest first; empty when the file
     cannot be read. Never raises."""
     try:
-        return [entry for entry, _ in _needed(_path().read_bytes(), now).values()]
+        return [entry for entry, _ in _needed(_tail(_size()), now).values()]
     except Exception:  # noqa: BLE001 -- information only (module docstring)
         return []
 
@@ -181,11 +219,13 @@ def _alive(pids: list[int]) -> set[int]:
         out = subprocess.run(  # noqa: S603
             toolpath.launchable(["tasklist", "/FO", "CSV", "/NH"]),
             capture_output=True, text=True, errors="replace", timeout=_LISTING_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError):
+        listed = {row[1] for row in csv.reader(out.stdout.splitlines())
+                  if len(row) > 1 and row[1].isdigit()}
+    except (OSError, subprocess.SubprocessError, csv.Error):
         return set(pids)
-    if out.returncode != 0:
+    # tasklist is a process itself, so one that lists none has not answered.
+    if out.returncode != 0 or not listed:
         return set(pids)
-    listed = {row[1] for row in csv.reader(out.stdout.splitlines()) if len(row) > 1}
     return {pid for pid in pids if str(pid) in listed}
 
 
@@ -202,9 +242,12 @@ def holders(now: float, *, lock: Path, exclude_pid: int | None = None) -> list[d
 
 
 def describe(holders: list[dict]) -> str:
-    return "; ".join(
+    """The first `MAX_NAMED` of them, and how many more there are."""
+    named = "; ".join(
         f"{e['cmd']} (pid {e['pid']})" if e["repo"] is None else f"{e['cmd']} in {e['repo']} (pid {e['pid']})"
-        for e in holders) or "unknown"
+        for e in holders[:MAX_NAMED]) or "unknown"
+    more = len(holders) - MAX_NAMED
+    return f"{named}; and {more} more" if more > 0 else named
 
 
 def exclusive_holder(now: float, *, lock: Path) -> str | None:

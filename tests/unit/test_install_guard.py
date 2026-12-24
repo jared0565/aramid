@@ -246,10 +246,10 @@ def test_a_command_is_listed_only_from_a_real_install(lock_here, monkeypatch):
 
 
 def test_trouble_with_the_registry_does_not_turn_a_refusal_into_a_run(lock_here, monkeypatch):
-    def unreadable(now):
+    def exclusive_holder(now, *, lock):
         raise OSError("the store is gone")
     refuse_at(monkeypatch, None)
-    monkeypatch.setattr(work_registry, "entries", unreadable)
+    monkeypatch.setattr(work_registry, "exclusive_holder", exclusive_holder)
     with pytest.raises(install_lock.Refused) as caught:
         with install_lock.guard("status"):
             raise AssertionError("the body ran")

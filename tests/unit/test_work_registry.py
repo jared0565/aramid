@@ -2,7 +2,9 @@
 from a file anyone could have written to, and who is named in a refusal."""
 import json
 import os
+import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -234,7 +236,7 @@ def test_with_no_registry_file_nobody_is_running():
 def test_a_bad_line_does_not_hide_the_good_ones():
     path = fleet.store_dir() / work_registry.FILE
     path.parent.mkdir(parents=True)
-    path.write_bytes(b"\xff\xfe{\n" + b"[" * 200_000 + b"\n" + b"1" * 5000 + b"\n")
+    path.write_bytes(b'{"\xff\n{"a": ' + b"[" * 200_000 + b'\n{"a": ' + b"1" * 5000 + b"}\n")
     plant()
     assert [e["cmd"] for e in work_registry.entries(1001.0)] == ["check"]
 
@@ -262,12 +264,13 @@ def test_holders_are_described_with_their_repo_when_they_have_one():
 
 
 def test_a_large_file_is_left_alone_when_nothing_in_it_can_go(tmp_path, clock, monkeypatch):
-    monkeypatch.setattr(work_registry, "MAX_BYTES", 10)
     plant()
+    monkeypatch.setattr(work_registry, "MAX_BYTES", (fleet.store_dir() / work_registry.FILE).stat().st_size - 1)
     moved = []
     monkeypatch.setattr(work_registry.os, "replace", lambda a, b: moved.append(a))
     with work_registry.running("status", tmp_path, lock=LOCK):
         pass
+    monkeypatch.setattr(work_registry, "MAX_BYTES", 262_144)
     assert moved == [] and [e["cmd"] for e in work_registry.entries(1000.0)] == ["check", "status"]
 
 
@@ -288,3 +291,172 @@ def test_on_windows_a_listing_row_that_is_not_a_process_is_passed_over(monkeypat
     monkeypatch.setattr(work_registry.subprocess, "run",
                         lambda argv, **kw: subprocess.CompletedProcess(argv, 0, said, ""))
     assert work_registry._alive([7, 8]) == {7}
+
+
+def registry():
+    path = fleet.store_dir() / work_registry.FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def start_line(**fields):
+    return json.dumps({"kind": "start", "id": "a", "pid": 7, "cmd": "check", "repo": "r", "worker": None,
+                       "lock": str(LOCK), "mode": "shared", "at": 1000.0, **fields}).encode()
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    """How many bytes each read of a file asks for, by either way of reading one."""
+    asked, real_open, real_read_bytes = [], open, Path.read_bytes
+
+    def counting_open(*args, **kwargs):
+        f = real_open(*args, **kwargs)
+        real_read = f.read
+
+        class Counted:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                f.close()
+
+            def seek(self, *a):
+                return f.seek(*a)
+
+            def read(self, n):
+                asked.append(n)
+                return real_read(n)
+        return Counted()
+
+    def read_bytes(self):
+        data = real_read_bytes(self)
+        asked.append(len(data))
+        return data
+    monkeypatch.setattr(work_registry, "open", counting_open, raising=False)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    return asked
+
+
+def test_a_file_many_times_the_limit_costs_one_bounded_read_and_ends_small(clock, monkeypatch, reads):
+    monkeypatch.setattr(work_registry, "MAX_BYTES", 2_000)
+    path = registry()
+    path.write_bytes(b"garbage\n" * 50_000 + start_line(id="a", cmd="one") + b"\n" + start_line(id="b", cmd="two") + b"\n")
+    assert [e["cmd"] for e in work_registry.entries(1000.0)] == ["one", "two"]
+    assert reads == [4_000]
+    reads.clear()
+    with work_registry.running("status", None, lock=LOCK):
+        assert reads == [4_000] and path.stat().st_size < 1_000
+    assert [e["cmd"] for e in work_registry.entries(1000.0)] == ["one", "two", "status"]
+
+
+def test_a_line_that_was_cut_in_front_is_not_used(monkeypatch):
+    """What is left of it could read as a whole one."""
+    tail = start_line(id="a", cmd="cut") + b"\n" + start_line(id="b", cmd="whole") + b"\n"
+    tail = tail if len(tail) % 2 == 0 else tail[:-1] + b" \n"
+    monkeypatch.setattr(work_registry, "MAX_BYTES", len(tail) // 2)
+    registry().write_bytes(b"x" * 1_000 + tail)
+    assert [e["cmd"] for e in work_registry.entries(1000.0)] == ["whole"]
+
+
+def test_only_a_line_that_could_be_an_object_is_parsed(monkeypatch):
+    registry().write_bytes(b"\n\ngarbage\n[1]\n" + start_line() + b"\n")
+    parsed, real = [], json.loads
+    monkeypatch.setattr(work_registry.json, "loads", lambda raw: parsed.append(raw) or real(raw))
+    assert len(work_registry.entries(1000.0)) == 1
+    assert parsed == [start_line()]
+
+
+@pytest.mark.parametrize("start, end, listed", [
+    (1300.0, None, True), (1300.5, None, False), (1e300, None, False),
+    (1000.0, 1300.0, True), (1000.0, 1300.5, False), (1300.5, 1000.0, False)])
+def test_a_time_in_the_future_is_believed_for_five_minutes_only(start, end, listed):
+    raw = start_line(at=start) + b"\n"
+    if end is not None:
+        raw += json.dumps({"kind": "end", "id": "a", "at": end}).encode() + b"\n"
+    registry().write_bytes(raw)
+    assert len(work_registry.entries(1000.0)) == listed
+
+
+def test_a_directory_in_the_registrys_place_costs_nothing(tmp_path):
+    registry().mkdir()
+    ran = []
+    with work_registry.running("check", tmp_path, lock=LOCK):
+        ran.append(1)
+    assert ran == [1] and work_registry.entries(1000.0) == [] and list(registry().iterdir()) == []
+
+
+def test_a_named_pipe_in_the_registrys_place_is_never_opened(monkeypatch):
+    path, real_stat, opened = registry(), os.stat, []
+
+    def fake_stat(p, *args, **kwargs):
+        if os.fspath(p) == os.fspath(path):
+            return os.stat_result((stat.S_IFIFO | 0o600, 0, 0, 1, 0, 0, 10**9, 0, 0, 0))
+        return real_stat(p, *args, **kwargs)
+
+    def never(*args, **kwargs):
+        opened.append(args)
+        raise OSError("opened")
+    monkeypatch.setattr(work_registry.os, "stat", fake_stat)
+    monkeypatch.setattr(work_registry.os, "open", never)
+    monkeypatch.setattr(work_registry, "open", never, raising=False)
+    monkeypatch.setattr(Path, "read_bytes", never)
+    ran = []
+    with work_registry.running("check", None, lock=LOCK):
+        ran.append(1)
+    assert ran == [1] and work_registry.entries(1000.0) == [] and opened == []
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes in the file system")
+def test_a_real_named_pipe_does_not_hold_up_a_command(tmp_path, checkout_env):
+    """In a child with a time limit: opening one waits for somebody at the other end."""
+    os.mkfifo(registry())
+    got = subprocess.run([sys.executable, "-P", "-c",
+                          "from pathlib import Path\n"
+                          "from aramid import work_registry as w\n"
+                          "with w.running('check', None, lock=Path('x')):\n"
+                          "    print('ran', w.entries(1000.0))\n"],
+                         env=checkout_env, cwd=tmp_path, capture_output=True, text=True, timeout=20)
+    assert (got.returncode, got.stdout.strip(), got.stderr) == (0, "ran []", "")
+
+
+def test_a_line_appended_during_the_rewrite_is_not_lost(monkeypatch):
+    monkeypatch.setattr(work_registry, "MAX_BYTES", 1_000)
+    path = registry()
+    before = b"garbage\n" * 200 + start_line() + b"\n"
+    path.write_bytes(before)
+    late, real = start_line(id="late") + b"\n", Path.write_bytes
+
+    def write_bytes(self, data):
+        with open(path, "ab") as f:
+            f.write(late)
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    work_registry._prune(1000.0)
+    assert path.read_bytes() == before + late
+    assert [p.name for p in path.parent.iterdir()] == [work_registry.FILE]
+
+
+@pytest.mark.parametrize("count, more", [(5, ""), (6, "; and 1 more"), (5_000, "; and 4995 more")])
+def test_only_the_first_five_are_named(count, more):
+    who = [{"cmd": "check", "repo": None, "pid": n} for n in range(1, count + 1)]
+    assert work_registry.describe(who) == "; ".join(f"check (pid {n})" for n in range(1, 6)) + more
+
+
+@pytest.mark.parametrize("said", ["", "INFO: No tasks, none at all\r\n", '"' + "x" * 200_000 + '","7"\r\n'],
+                         ids=["empty", "no process", "not csv"])
+def test_on_windows_a_listing_without_a_process_counts_everyone_as_alive(monkeypatch, said):
+    """tasklist is itself a process; and the csv module refuses a field that long."""
+    monkeypatch.setattr(work_registry, "_WIN", True)
+    monkeypatch.setattr(work_registry.toolpath, "launchable", lambda argv: argv)
+    monkeypatch.setattr(work_registry.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 0, said, ""))
+    assert work_registry._alive([7, 8]) == {7, 8}
+
+
+@pytest.mark.parametrize("stop", [KeyboardInterrupt("x"), SystemExit(3)])
+def test_a_run_that_is_stopped_is_ended_and_the_stop_goes_on(clock, stop):
+    with pytest.raises(type(stop)) as caught:
+        with work_registry.running("check", None, lock=LOCK):
+            raise stop
+    assert caught.value is stop
+    assert work_registry.entries(1001.0)[0]["finished"] == 1000.0
