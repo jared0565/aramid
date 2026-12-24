@@ -35,3 +35,4 @@ cov-unit.json
 !/.vscode/
 /.vscode/*
 !/.vscode/tasks.json
+aramid.install.lock
