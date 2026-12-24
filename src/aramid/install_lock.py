@@ -171,17 +171,16 @@ def guard(command: str, *, compare: bool = True):
     if _held is not None:
         yield
         return
-    if applies():
-        try:
-            fd = try_shared(install.lock_target())
-        except OSError:
-            pass
-        else:
-            if fd is None:
-                raise Refused("updating")
-            _held = fd
     try:
-        # After the lock is taken: from here on nothing can replace the package.
+        if applies():
+            _held = try_shared(install.lock_target())
+            if _held is None:
+                raise Refused("updating")
+    except OSError:
+        pass
+    try:
+        # Only now: while this command holds the lock, an updater that takes it
+        # cannot start after the check. A plain `pip install` takes none and can.
         if compare:
             on_disk = install.installed_version()
             if on_disk is not None and on_disk != aramid.__version__:

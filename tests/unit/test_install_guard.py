@@ -45,8 +45,10 @@ def test_the_lock_is_freed_when_the_body_raises(lock_here):
     assert free(lock_here)
 
 
-def test_entered_again_while_held_it_does_nothing(lock_here):
+def test_entered_again_while_held_it_does_nothing(lock_here, monkeypatch):
     with install_lock.guard("drain"):
+        # Refused if the inner entry compared the versions again.
+        monkeypatch.setattr(install, "installed_version", lambda pkg_dir=None: "9.9.9")
         with install_lock.guard("check"):
             assert not free(lock_here)
         assert not free(lock_here)                   # the inner one released nothing
@@ -129,6 +131,22 @@ def test_the_versions_are_compared_even_when_the_lock_cannot_be_opened(lock_here
         with install_lock.guard("status"):
             raise AssertionError("the body ran")
     assert caught.value.kind == "updated"
+
+
+@pytest.mark.parametrize("on_disk, kind", [(None, None), ("9.9.9", "updated")])
+def test_an_install_that_cannot_be_looked_at_fails_open_but_is_compared(lock_here, monkeypatch, on_disk, kind):
+    """`Path.is_dir` and `Path.exists` raise PermissionError before Python 3.14."""
+    def applies(pkg_dir=None):
+        raise PermissionError("no access")
+    monkeypatch.setattr(install_lock, "applies", applies)
+    monkeypatch.setattr(install, "installed_version", lambda pkg_dir=None: on_disk)
+    ran, refused = [], None
+    try:
+        with install_lock.guard("status"):
+            ran.append(1)
+    except install_lock.Refused as exc:
+        refused = exc.kind
+    assert (ran, refused) == ([] if kind else [1], kind)
 
 
 def test_a_holder_is_named_when_one_is_known():
