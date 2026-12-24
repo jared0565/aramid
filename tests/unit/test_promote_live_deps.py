@@ -16,6 +16,7 @@ after fails it, as does a new `pip check` conflict.
 The new seams are stubbed with `raising=False` so that, on the code before the
 fix, these tests FAIL on behaviour rather than error on a missing attribute.
 """
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -415,3 +416,129 @@ def test_pip_check_reports_conflict_lines(pl, monkeypatch):
 def test_pip_check_clean_is_empty(pl, monkeypatch):
     monkeypatch.setattr(pl, "_run", lambda argv, **kw: _cp(0, "No broken requirements found.\n"))
     assert pl._pip_check() == set()
+
+
+# --- the install lock ----------------------------------------------------------
+
+def installed(tmp_path):
+    site = tmp_path / "site-packages"
+    (site / "aramid").mkdir(parents=True)
+    (site / "aramid-0.5.0.dist-info").mkdir()
+    return site
+
+
+def marked(log, name, values):
+    for value in values:
+        log.append(name)
+        yield value
+
+
+def recording(pl, monkeypatch, log, error=None):
+    @contextlib.contextmanager
+    def exclusive_at(target, what):
+        if error is not None:
+            raise error
+        log.append(("enter", target, what))
+        try:
+            yield
+        finally:
+            log.append("leave")
+    monkeypatch.setattr(pl.install_lock, "exclusive_at", exclusive_at)
+
+
+def probes(log):
+    return {"tools": marked(log, "tools", (OK_TOOLS, OK_TOOLS)), "conflicts": marked(log, "pip-check", (set(), set()))}
+
+
+def test_a_promotion_holds_the_lock_from_before_its_first_probe_to_after_its_last(pl, monkeypatch, tmp_path):
+    site, log = installed(tmp_path), []
+    recording(pl, monkeypatch, log)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], **probes(log))
+    assert rc == 0 and len(installs) == 2
+    assert log[0] == ("enter", pl.install.lock_target(site / "aramid"), "promotion")
+    assert log[-1] == "leave" and sorted(log[1:-1]) == ["pip-check", "pip-check", "tools", "tools"]
+
+
+def test_a_rehearsal_takes_no_lock(pl, monkeypatch, tmp_path):
+    installed(tmp_path)
+    log = []
+    recording(pl, monkeypatch, log)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, [], **probes(log))
+    assert (rc, installs, log) == (0, [], [])
+
+
+def test_the_lock_is_let_go_when_the_install_fails(pl, monkeypatch, tmp_path):
+    installed(tmp_path)
+    log = []
+    recording(pl, monkeypatch, log)
+    rc, _ = _promote(pl, monkeypatch, tmp_path, ["--confirm"], install_rc=1, **probes(log))
+    assert rc == 3 and log[-1] == "leave"
+
+
+@pytest.mark.parametrize("error, said", [
+    (lambda pl: pl.install_lock.Busy([{"cmd": "check", "repo": "r", "pid": 7}]),
+     "refusing: aramid is running: check in r (pid 7)"),
+    (lambda pl: pl.install_lock.Unlockable(Path("x"), PermissionError("no")),
+     "refusing: the live install cannot be locked")])
+def test_a_promotion_that_cannot_have_the_lock_installs_nothing(pl, monkeypatch, tmp_path, capsys, error, said):
+    installed(tmp_path)
+    log = []
+    recording(pl, monkeypatch, log, error=error(pl))
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], **probes(log))
+    assert (rc, installs, log) == (3, [], []) and said in capsys.readouterr().err
+
+
+def test_with_nothing_installed_there_is_nothing_to_lock(pl, monkeypatch, tmp_path, capsys):
+    log = []
+    recording(pl, monkeypatch, log)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], **probes(log))
+    assert rc == 0 and len(installs) == 2 and not any(isinstance(entry, tuple) for entry in log)
+    assert "no installed aramid to lock; continuing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("install_rc, want", [(0, 0), (1, 3)])
+def test_the_real_lock_is_held_for_the_install_and_free_after(pl, monkeypatch, tmp_path, install_rc, want):
+    target = pl.install.lock_target(installed(tmp_path) / "aramid")
+    held = []
+
+    def tools():
+        while True:
+            held.append(pl.install_lock.try_shared(target) is None)
+            yield OK_TOOLS
+    rc, _ = _promote(pl, monkeypatch, tmp_path, ["--confirm"], tools=tools(), install_rc=install_rc)
+    assert rc == want and held and all(held)
+    fd = pl.install_lock.try_exclusive(target)
+    assert fd is not None
+    pl.install_lock.release(fd)
+
+
+def test_a_live_install_that_cannot_be_looked_at_is_refused(pl, monkeypatch, tmp_path, capsys):
+    """`Path.is_dir` and `Path.exists` raise PermissionError before Python 3.14."""
+    def applies(pkg_dir):
+        raise PermissionError("no access")
+    target = pl.install.lock_target(installed(tmp_path) / "aramid")
+    monkeypatch.setattr(pl.install_lock, "applies", applies)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"])
+    assert (rc, installs) == (3, [])
+    assert f"refusing: the live install cannot be locked ({target}): no access" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("refusal", [{"changes": [("semgrep", "1.178.0", "1.179.0")]}, {"drain_lock": SCRIPT}])
+def test_a_promotion_refused_for_another_reason_takes_no_lock(pl, monkeypatch, tmp_path, refusal):
+    installed(tmp_path)
+    log = []
+    recording(pl, monkeypatch, log)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], **refusal, **probes(log))
+    assert (rc, installs, log) == (3, [], [])
+
+
+def test_an_install_reached_through_a_link_is_locked_where_it_is(pl, tmp_path):
+    """The live commands resolve their own path (`install.package_dir`); one lock needs one name."""
+    site = installed(tmp_path)
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(site, target_is_directory=True)
+    except OSError:
+        pytest.skip("this user cannot make links")
+    want = pl.install.lock_target(site.resolve() / "aramid")
+    assert pl._lock_target(str(link / "aramid" / "__init__.py")) == want

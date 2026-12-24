@@ -134,6 +134,24 @@ class Refused(Exception):
         self.kind, self.version, self.holder = kind, version, holder
 
 
+class Busy(Exception):
+    """Nothing may be replaced: `holders`, as the work registry lists them,
+    hold the lock. The list may be empty, which says only that nobody is known."""
+
+    def __init__(self, holders: list[dict]):
+        super().__init__(holders)
+        self.holders = holders
+
+
+class Unlockable(Exception):
+    """Nothing may be replaced: the lock at `target` cannot be opened or taken,
+    so nothing says whether a command is running."""
+
+    def __init__(self, target: Path, error: OSError):
+        super().__init__(target, error)
+        self.target, self.error = target, error
+
+
 def cli_message(exc: Refused) -> str:
     if exc.kind == "updated":
         return (f"aramid was updated to {exc.version}; run this again. If this repeats,"
@@ -177,6 +195,14 @@ def registry_lock() -> Path | None:
 _held: int | None = None
 
 
+def _updating(target: Path) -> Refused:
+    """The refusal of a command that found `target` held exclusively."""
+    holder = None
+    with contextlib.suppress(Exception):
+        holder = work_registry.exclusive_holder(work_registry._now(), lock=target)
+    return Refused("updating", holder=holder)
+
+
 @contextlib.contextmanager
 def guard(command: str, *, compare: bool = True):
     """Hold the lock shared for the block, or raise `Refused` before it starts.
@@ -201,10 +227,7 @@ def guard(command: str, *, compare: bool = True):
     # Outside the `try`: no trouble in finding a name may read as lock trouble
     # and let the command run.
     if refused_at is not None:
-        holder = None
-        with contextlib.suppress(Exception):
-            holder = work_registry.exclusive_holder(work_registry._now(), lock=refused_at)
-        raise Refused("updating", holder=holder)
+        raise _updating(refused_at)
     try:
         # Only now: while this command holds the lock, an updater that takes it
         # cannot start after the check. A plain `pip install` takes none and can.
@@ -217,3 +240,86 @@ def guard(command: str, *, compare: bool = True):
         fd, _held = _held, None
         if fd is not None:
             release(fd)
+
+
+def _take(target: Path) -> int | None:
+    """`try_exclusive`, with a lock that cannot be opened or taken as `Unlockable`."""
+    try:
+        return try_exclusive(target)
+    except OSError as exc:
+        raise Unlockable(target, exc) from exc
+
+
+@contextlib.contextmanager
+def _replacing(fd: int, target: Path, what: str):
+    """Listed as `what` for the block; then `fd`, the exclusive lock, is let go."""
+    try:
+        with work_registry.running(what, None, lock=target, mode="exclusive"):
+            yield
+    finally:
+        release(fd)
+
+
+@contextlib.contextmanager
+def exclusive_at(target: Path, what: str):
+    """Hold the lock at `target` exclusively for the block, or raise `Busy` or
+    `Unlockable` before it starts: without the lock nothing may be replaced.
+    For a process that holds nothing; `what` names it to the commands it stops."""
+    fd = _take(target)
+    if fd is None:
+        raise Busy(work_registry.holders(work_registry._now(), lock=target))
+    with _replacing(fd, target, what):
+        yield
+
+
+def _share_again(target: Path) -> None:
+    """Take back the shared hold `exclusive` gave up. Lock trouble leaves the
+    command without one, as in `guard`; an update that has begun since stops it."""
+    global _held
+    try:
+        _held = try_shared(target)
+    except OSError:
+        return
+    if _held is None:
+        raise _updating(target)
+
+
+@contextlib.contextmanager
+def exclusive(what: str):
+    """`exclusive_at` this install, for a process inside `guard`: its shared
+    hold is given up for the block and taken back after it, or when the lock
+    was not to be had. Raises `Refused` when an update has begun by then, so
+    that the command never goes on beside it. Where no lock applies, the block
+    just runs."""
+    global _held
+    target = install.lock_target()
+    try:
+        locks = applies()
+    except OSError as exc:
+        raise Unlockable(target, exc) from exc
+    if not locks:
+        yield
+        return
+    shared, _held = _held, None
+    if shared is not None:
+        release(shared)
+    fd = None
+    try:
+        fd = _take(target)
+    finally:
+        # Before the holders are looked up, which can take seconds.
+        if fd is None and shared is not None:
+            _share_again(target)
+    if fd is None:
+        raise Busy(work_registry.holders(work_registry._now(), lock=target, exclude_pid=os.getpid()))
+    try:
+        with _replacing(fd, target, what):
+            yield
+    except BaseException:
+        # The block's own error is the one to tell, whatever happens here.
+        if shared is not None:
+            with contextlib.suppress(Exception):
+                _share_again(target)
+        raise
+    if shared is not None:
+        _share_again(target)
