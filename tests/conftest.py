@@ -9,6 +9,7 @@ registry). Autouse-patch the seam to a per-test tmp_path; individual tests
 that seed state simply call autolearn.save_state(...) and hit the same
 patched location.
 """
+import functools
 import os
 import shutil
 import subprocess
@@ -426,10 +427,11 @@ class _ScratchInstall:
         r.mkdir()
         for a in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"],
                   ["config", "user.name", "t"]):
-            subprocess.run(["git", *a], cwd=r, check=True, capture_output=True)
+            subprocess.run(["git", *a], cwd=r, check=True, capture_output=True, timeout=60)
         (r / "aramid.toml").write_text("schema_version = 1\n", encoding="utf-8")
-        subprocess.run(["git", "add", "-A"], cwd=r, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=r, check=True, capture_output=True)
+        subprocess.run(["git", "add", "-A"], cwd=r, check=True, capture_output=True, timeout=60)
+        subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=r, check=True, capture_output=True,
+                       timeout=60)
         return r
 
     def run(self, *args: str, cwd: Path) -> subprocess.CompletedProcess:
@@ -464,9 +466,16 @@ def scratch_install(tmp_path):
     scratch = _ScratchInstall(tmp_path)
     yield scratch
     # A test that failed part way must not leave a child waiting on its input.
+    # Every step is tried whatever the others did, all the kills first, and the
+    # first failure is raised at the end.
+    failures = []
+    steps = [p.kill for p in scratch.holders]
     for p in scratch.holders:
-        if p.poll() is None:
-            p.kill()
-            p.wait(10)
-        p.stdin.close()
-        p.stdout.close()
+        steps += [functools.partial(p.wait, 10), p.stdin.close, p.stdout.close]
+    for step in steps:
+        try:
+            step()
+        except (OSError, subprocess.TimeoutExpired) as e:
+            failures.append(e)
+    if failures:
+        raise failures[0]
