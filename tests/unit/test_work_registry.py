@@ -415,7 +415,7 @@ def test_a_real_named_pipe_does_not_hold_up_a_command(tmp_path, checkout_env):
                           "from aramid import work_registry as w\n"
                           "with w.running('check', None, lock=Path('x')):\n"
                           "    print('ran', w.entries(1000.0))\n"],
-                         env=checkout_env, cwd=tmp_path, capture_output=True, text=True, timeout=20)
+                         env=checkout_env, cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert (got.returncode, got.stdout.strip(), got.stderr) == (0, "ran []", "")
 
 

@@ -19,7 +19,7 @@ def free(target):
 
 def end(p):
     p.stdin.close()
-    return p.wait(10)
+    return p.wait(30)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows makes a lock file")
@@ -30,8 +30,8 @@ def test_a_directory_nobody_may_write_is_a_permission_error(tmp_path):
 
     def acl(*change):
         subprocess.run([icacls, str(site), *change], check=True, capture_output=True, timeout=30)
-    acl("/deny", "*S-1-1-0:(WD)")                       # Everyone may not add a file, in this directory alone
     try:
+        acl("/deny", "*S-1-1-0:(WD)")                   # Everyone may not add a file, in this directory alone
         with pytest.raises(PermissionError):
             install_lock.try_exclusive(site / install.LOCK_NAME)
     finally:

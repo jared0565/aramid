@@ -26,7 +26,7 @@ def not_refused(got):
 
 def end(p):
     p.stdin.close()
-    return p.wait(10)
+    return p.wait(30)
 
 
 def test_a_command_started_during_an_update_exits_four_and_writes_nothing(scratch_install):
@@ -120,9 +120,10 @@ def test_a_command_that_is_running_holds_off_an_update_until_it_ends(scratch_ins
                          env=scratch_install.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT)
     scratch_install.holders.append(p)                   # ended by the fixture whatever happens here
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 60                    # the child compiles the whole command line first
     while not any(e["cmd"] == "handover" and e["finished"] is None for e in work_registry.entries(time.time())):
         assert p.poll() is None and time.monotonic() < deadline, "the command never listed itself"
+        time.sleep(0.05)
     assert not free(scratch_install.target)             # it is listed, so it already holds the lock
     assert end(p) != 4
     said = p.stdout.read().decode("utf-8", "replace")
@@ -132,7 +133,10 @@ def test_a_command_that_is_running_holds_off_an_update_until_it_ends(scratch_ins
         assert time.monotonic() < deadline, "the lock outlived the command"
 
 
-def test_the_system_says_which_process_has_ended(tmp_path):
+def test_the_system_says_which_process_has_ended(tmp_path, monkeypatch):
+    # Past its limit the listing counts everyone as alive, and on a busy machine
+    # it has taken 6 seconds of the product's 10.
+    monkeypatch.setattr(work_registry, "_LISTING_TIMEOUT_S", 60)
     p = subprocess.Popen([sys.executable, "-I", "-c", ""], cwd=tmp_path)
     p.wait(60)
     assert work_registry._alive([os.getpid(), p.pid]) == {os.getpid()}

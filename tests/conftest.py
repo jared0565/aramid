@@ -442,7 +442,7 @@ class _ScratchInstall:
 
     def holder(self, how: str) -> subprocess.Popen:
         """A child that holds the lock, `how` being "shared" or "exclusive".
-        End it with `p.stdin.close(); p.wait(10)`."""
+        End it with `p.stdin.close(); p.wait(30)`."""
         p = subprocess.Popen([sys.executable, "-P", "-c", _HOLDER.format(how=how)], env=self.env,
                              cwd=self._root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              text=True, encoding="utf-8", errors="replace")

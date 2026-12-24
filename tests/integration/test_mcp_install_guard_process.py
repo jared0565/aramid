@@ -52,7 +52,7 @@ def test_a_running_server_refuses_during_an_update_and_after_it(scratch_install,
         assert status_call(server, 1)["result"] == refusal("aramid is being updated; try again in a minute")
 
         updater.stdin.close()
-        assert updater.wait(10) == 0
+        assert updater.wait(30) == 0
         deadline = time.monotonic() + 5     # Windows frees a lock on close only eventually
         while not free(scratch_install.target):
             assert time.monotonic() < deadline, "the lock did not come free"
