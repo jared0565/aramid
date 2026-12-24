@@ -132,9 +132,11 @@ def test_a_call_that_names_no_tool_to_run_is_answered_as_before_the_guard(lock_h
     assert log == []
 
 
-@pytest.mark.parametrize("exc, code", [(mcp_errors.InvalidParams("bad"), -32602), (ZeroDivisionError(), -32603)])
-def test_a_handler_that_raises_is_answered_as_before_and_leaves_the_lock_free(lock_here, exc, code):
-    assert call("aramid_status", {"aramid_status": raising(exc)})["error"]["code"] == code
+@pytest.mark.parametrize("exc, error", [
+    (mcp_errors.InvalidParams("bad"), {"code": -32602, "message": "bad"}),
+    (ZeroDivisionError(), {"code": -32603, "message": "Internal error while executing the tool"})])
+def test_a_handler_that_raises_is_answered_as_before_and_leaves_the_lock_free(lock_here, exc, error):
+    assert call("aramid_status", {"aramid_status": raising(exc)})["error"] == error
     assert free(lock_here)
 
 
