@@ -161,8 +161,8 @@ def test_a_store_that_cannot_be_written_costs_nothing(monkeypatch, tmp_path):
     assert ran == [1]
 
 
-def test_nobody_listed_is_described_as_unknown():
-    assert work_registry.describe([]) == "unknown"
+def test_nobody_listed_is_said_so_and_does_not_read_as_a_name():
+    assert work_registry.describe([]) == "cannot tell which"
 
 
 def test_on_windows_liveness_is_one_listing_for_every_pid(monkeypatch):

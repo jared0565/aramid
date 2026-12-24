@@ -245,7 +245,7 @@ def describe(holders: list[dict]) -> str:
     """The first `MAX_NAMED` of them, and how many more there are."""
     named = "; ".join(
         f"{e['cmd']} (pid {e['pid']})" if e["repo"] is None else f"{e['cmd']} in {e['repo']} (pid {e['pid']})"
-        for e in holders[:MAX_NAMED]) or "unknown"
+        for e in holders[:MAX_NAMED]) or "cannot tell which"
     more = len(holders) - MAX_NAMED
     return f"{named}; and {more} more" if more > 0 else named
 

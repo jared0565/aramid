@@ -14,9 +14,13 @@ WindowsApps store stub).
 
 Exit-code mapping (spec §3, exhaustive -- the shim applies exactly this and
 nothing else):
-  pre-commit: {2,3} -> 0   (fail-open, always, including engine errors)
-  pre-push:   2 -> 0; 1 and 3 pass through and block (an engine that
+  pre-commit: {2,3} -> 0   (fail-open, including engine errors); 1 and 4
+              pass through and block
+  pre-push:   2 -> 0; 1, 3 and 4 pass through and block (an engine that
               couldn't run didn't run gitleaks -- fail-closed)
+4 is a gate that did not run because aramid was updated, or is being
+updated, as it started. It blocks at pre-commit too: running the same git
+command again is all it takes.
 
 Hooks inherit the parent process' environment already (git does not
 sanitize it), so `ARAMID_ACCEPT_DEGRADED` reaches the engine with no

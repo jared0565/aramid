@@ -95,7 +95,7 @@ def test_a_registry_that_cannot_be_read_still_gives_a_refusal(lock_here, monkeyp
     with pytest.raises(install_lock.Busy) as caught:
         with install_lock.exclusive_at(lock_here, "promotion"):
             raise AssertionError("the body ran")
-    assert work_registry.describe(caught.value.holders) == "unknown"
+    assert work_registry.describe(caught.value.holders) == "cannot tell which"
 
 
 def test_where_no_lock_applies_the_body_just_runs(monkeypatch):
@@ -139,7 +139,8 @@ def test_doctor_fix_launches_pip_isolated_from_the_working_directory(monkeypatch
 
 @pytest.mark.parametrize("error, said", [
     (install_lock.Busy([{"cmd": "check", "repo": "r", "pid": 7}]),
-     "not upgrading the toolchain while other aramid commands are running: check in r (pid 7)"),
+     "not upgrading the toolchain while other aramid commands are running: check in r (pid 7)."
+     " Run this again when they have finished."),
     (install_lock.Unlockable(Path("x"), PermissionError("no")),
      "not upgrading the toolchain: the install cannot be locked (PermissionError)")])
 def test_doctor_fix_installs_nothing_when_it_cannot_have_the_lock(monkeypatch, capsys, error, said):

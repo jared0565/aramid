@@ -1105,7 +1105,8 @@ def _fix_pip_toolchain() -> bool:
                             *OWNED_PIP_TOOLCHAIN], check=False)
     except install_lock.Busy as exc:
         print("aramid: doctor: not upgrading the toolchain while other aramid commands are running: "
-              f"{work_registry.describe(exc.holders)}", file=sys.stderr)
+              f"{work_registry.describe(exc.holders)}. Run this again when they have finished.",
+              file=sys.stderr)
         return False
     except install_lock.Unlockable as exc:
         print("aramid: doctor: not upgrading the toolchain: the install cannot be locked "
