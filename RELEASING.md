@@ -200,7 +200,8 @@ It refuses while a drain runs (`~/.aramid/drain.lock` exists), and while any
 command of the live aramid holds the install lock, in whichever repo; it names
 that command when it can. Swapping packages under a running gate can hand it a
 half-installed tool. The script holds the lock itself until its last check has
-finished, so a command that starts during a promotion exits 4: run it again.
+finished, so a command that starts during a promotion exits 4, or 1 with a
+Python import error while aramid's own files are being swapped: run it again.
 Where the live install cannot be locked (on Windows, an install directory you
 cannot write, as long as there is no `aramid.install.lock` beside the package
 yet), the script refuses and says so.
@@ -210,6 +211,8 @@ the script cannot see them:
 
 - a command of an aramid from before the lock. So always check before the FIRST
   promotion onto a version that has it;
+- on Windows, a command of a live aramid that is an editable install: it has no
+  lock, and the script says `no lock applies to the live install; continuing`;
 - an analyzer that a gate left running after it ended;
 - an MCP server started by an aramid from before the lock.
 
