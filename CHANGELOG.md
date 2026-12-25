@@ -143,8 +143,9 @@ a lead, not a fact.
 - **An install that an interrupted pip left without its `aramid-*.dist-info`
   directory, or with two.** There is no version to compare then, and nothing
   reports it yet.
-- **macOS and network file systems have not been measured.** macOS takes the
-  same lock as Linux; the measurements were made on Windows and Linux.
+- **Network file systems have not been tested.** macOS takes the same lock as
+  Linux, and the test suite, the lock's own tests included, passes there; the
+  timings were taken on Windows and Linux only.
 
 ## [0.22.0] — 2026-12-23
 
