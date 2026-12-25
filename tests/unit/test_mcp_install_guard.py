@@ -69,6 +69,16 @@ def test_during_an_update_it_says_try_again(lock_here, monkeypatch):
     assert result["isError"] is True and log == []
 
 
+@pytest.mark.parametrize("name", ["aramid_status", "aramid_version"])
+def test_during_an_update_it_does_not_look_up_who_is_updating(lock_here, monkeypatch, name):
+    """Its answer names nobody, and on Windows the listing takes seconds."""
+    asked = []
+    monkeypatch.setattr(install_lock, "try_shared", lambda target: None)
+    monkeypatch.setattr(work_registry, "exclusive_holder", lambda now, *, lock: asked.append(lock))
+    assert call(name, {name: logging([])})["result"]["isError"] is True
+    assert asked == []
+
+
 def test_the_version_tool_answers_across_a_version_change(lock_here, monkeypatch):
     monkeypatch.setattr(install, "installed_version", lambda pkg_dir=None: "9.9.9")
     log = []

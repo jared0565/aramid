@@ -137,7 +137,7 @@ def handle_message(msg: dict, tools: dict) -> dict | None:
 def _call_tool(id_, name: str, handler, arguments: dict) -> dict:
     command = "mcp:" + name
     try:
-        with install_lock.guard(command, compare=name not in NO_COMPARE):
+        with install_lock.guard(command, compare=name not in NO_COMPARE, named=False):
             with work_registry.running(command, _cwd(), lock=install_lock.registry_lock()):
                 try:
                     return _result(id_, handler(None, arguments))

@@ -242,6 +242,16 @@ def test_a_refusal_names_the_exclusive_holder_the_registry_knows(lock_here, monk
     assert caught.value.holder == "doctor --fix (pid 7)"
 
 
+def test_a_command_that_never_says_who_is_updating_does_not_look_it_up(lock_here, monkeypatch):
+    asked = []
+    refuse_at(monkeypatch, None)
+    monkeypatch.setattr(work_registry, "exclusive_holder", lambda now, *, lock: asked.append(lock))
+    with pytest.raises(install_lock.Refused) as caught:
+        with install_lock.guard("mcp:aramid_status", named=False):
+            raise AssertionError("the body ran")
+    assert (caught.value.kind, caught.value.holder, asked) == ("updating", None, [])
+
+
 def test_a_command_is_listed_only_from_a_real_install(lock_here, monkeypatch):
     seen = []
 

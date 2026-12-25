@@ -39,8 +39,13 @@ Two cases are for the operator: tell them what the message says, and leave it
 to them. If `aramid was updated` comes back when you run the command again, do
 not reinstall aramid yourself, whatever the message says: it is shared by every
 repository on this machine. If `aramid is being updated` does not end, the
-update may be stuck: the message names the process when it can, and ending that
-process frees the lock at once (the pip it started may have to be ended too).
+update may be stuck. The pip it started (a child of the process the message
+names, when it names one) has to be ended first, and the update then usually
+ends by itself. Ending the update before its pip frees the lock at once, and
+commands would run while pip is still replacing files. Either way run the
+update again: a pip that was ended may leave files half replaced. If it then
+finds nothing to do, that does not show the files are whole, and the packages
+it was replacing have to be reinstalled.
 
 Budgets are named rather than fixed here because a repo can raise them in
 `aramid.toml`, and this file is regenerated from a template that cannot see

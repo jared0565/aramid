@@ -214,13 +214,15 @@ def _compare() -> None:
 
 
 @contextlib.contextmanager
-def guard(command: str, *, compare: bool = True):
+def guard(command: str, *, compare: bool = True, named: bool = True):
     """Hold the lock shared for the block, or raise `Refused` before it starts.
 
     `command` names what is about to run. `compare=False` leaves out the check
-    that the version on disk is the one this process loaded. A lock that cannot
-    be opened or taken for any other reason than an update never stops a
-    command. Entered again while it holds the lock, it does nothing."""
+    that the version on disk is the one this process loaded. `named=False`
+    leaves out who is updating, for a caller that does not say it: on Windows
+    looking it up takes seconds. A lock that cannot be opened or taken for any
+    other reason than an update never stops a command. Entered again while it
+    holds the lock, it does nothing."""
     global _held
     if _held is not None:
         yield
@@ -237,7 +239,7 @@ def guard(command: str, *, compare: bool = True):
     # Outside the `try`: no trouble in finding a name may read as lock trouble
     # and let the command run.
     if refused_at is not None:
-        raise _updating(refused_at)
+        raise _updating(refused_at) if named else Refused("updating")
     try:
         # Only now: while this command holds the lock, an updater that takes it
         # cannot start after the check. A plain `pip install` takes none and can.

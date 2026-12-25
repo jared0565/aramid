@@ -136,8 +136,15 @@ def _needed(data: bytes, now: float) -> dict[str, tuple[dict, list[bytes]]]:
                 entry["finished"] = finished
                 lines[1:] = [raw]
 
+    # One run at a time can hold a lock exclusively, so whoever did before the
+    # last one has let go. One that was killed stays unfinished, and its process
+    # id may be another program's by now.
+    updaters = {entry["lock"]: entry for entry, _ in found.values() if entry["mode"] == "exclusive"}
+
     def wanted(entry: dict) -> bool:
         started, finished = entry["started"], entry["finished"]
+        if finished is None and entry["mode"] == "exclusive" and entry is not updaters[entry["lock"]]:
+            return False
         last, keep = (started, MAX_RUN_S) if finished is None else (finished, KEEP_S)
         return max(started, last) - now <= MAX_AHEAD_S and now - last <= keep
     return {run_id: pair for run_id, pair in found.items() if wanted(pair[0])}
