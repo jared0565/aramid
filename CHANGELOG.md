@@ -12,6 +12,8 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-25
+
 No dependency changed. `ARAMID.md`, which `aramid init` writes, changed (it
 explains the new exit code `4`), so re-run `aramid init` in each repo; until
 then `aramid status` names the file on its `files:` line. The git hooks did not
@@ -27,8 +29,9 @@ a lead, not a fact.
   over MCP, marks the installed aramid as in use while it runs, with a lock of
   the operating system that ends with the process, so nothing stale is left to
   clean up. Those two replace packages only while nobody else uses the install,
-  and a command that starts meanwhile stops with exit code `4` instead of
-  running on half-replaced files. `doctor --fix` replaces the analyzers (ruff,
+  and a command that starts meanwhile stops, with exit code `4` in all but the
+  short moments named below, instead of running on half-replaced files.
+  `doctor --fix` replaces the analyzers (ruff,
   semgrep, pip-audit), not aramid itself; `scripts/promote_live.py` is the
   maintainer's way to install a release. The marking costs a command less than
   10 ms (measured on Windows). **A plain `pip install --upgrade aramid`, pipx,
@@ -67,8 +70,11 @@ a lead, not a fact.
   `aramid agent-hook`, `--version` and `--help`, so also those documented until
   now as always exiting `0`. **Both hooks let it stop you**, the pre-commit hook
   included, which lets a commit through on exit `2` and `3`: the gate did not
-  run, and running `git commit` or `git push` again is all it takes. A script
-  that treats every exit code it does not know as a failure needs no change.
+  run, and running `git commit` or `git push` again is all it takes. If
+  `aramid is being updated` does not go away, the update may be stuck: end the
+  process the message names, and the pip it started if that is still running.
+  A script that treats every exit code it does not know as a failure needs no
+  change.
 - **`aramid doctor --fix` does not upgrade ruff, semgrep and pip-audit while
   another aramid command is running.** It upgrades them, as before, only when
   one is missing. If a command is in the way it installs none of the three,
@@ -80,9 +86,11 @@ a lead, not a fact.
   may have been upgraded by then, and running it again settles it.
 - **`scripts/promote_live.py` refuses while a command of the live aramid is
   running**, in whichever repo, names it if it can, and installs nothing. Once it
-  starts installing, every other command exits `4` until its last check has
-  finished. It also refuses when it cannot lock the live install, or cannot find
-  out whether there is one. `RELEASING.md` lists what it cannot see.
+  starts installing, no other command does any work until its last check has
+  finished: a command exits `4`, or `1` with a Python import error while
+  aramid's own files are being swapped. It also refuses when the live install
+  has a lock that it cannot take, or when it cannot find out whether there is
+  an install. `RELEASING.md` lists what it cannot see.
 
 ### Fixed
 
@@ -131,20 +139,24 @@ a lead, not a fact.
   and so stop the commands of every user of that install. It is made for an
   install that one person uses.
 - **On Windows, a source checkout or an editable install.** Neither takes the
-  lock, so `doctor --fix` there upgrades the tools without waiting for anyone.
+  lock, so `doctor --fix` there, and `scripts/promote_live.py` when it replaces
+  such an install, neither wait for its commands nor hold them off.
 - **The post-commit triage.** Its hook always exits `0` and prints nothing, so a
   triage stopped by exit `4` says nothing. A drain scores the commit if it runs
   before a later commit is scored; after that the commit is passed over, unless
   you run `aramid triage <commit>`.
-- **The first moments of a command, about 0.4 s, while Python loads it.** If
-  `doctor --fix` or `scripts/promote_live.py` begins just then, the command does
-  no work, but it may fail with a Python import error and exit `1`, which stops
-  a commit or a push, instead of exit `4`. Run it again.
+- **A command that Python cannot load, because files are being replaced.** That
+  is one in its first moments, about 0.4 s, as `doctor --fix` or
+  `scripts/promote_live.py` begins, or one that starts while
+  `scripts/promote_live.py` is swapping aramid's own files. It does no work, but
+  it may fail with a Python import error and exit `1`, which stops a commit or a
+  push, instead of exit `4`. Run it again.
 - **An install that an interrupted pip left without its `aramid-*.dist-info`
   directory, or with two.** There is no version to compare then, and nothing
   reports it yet.
-- **macOS and network file systems have not been measured.** macOS takes the
-  same lock as Linux; the measurements were made on Windows and Linux.
+- **Network file systems have not been tested.** macOS takes the same lock as
+  Linux, and the test suite, the lock's own tests included, passes there; no
+  timings were taken on macOS.
 
 ## [0.22.0] — 2026-12-23
 
@@ -8058,7 +8070,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/jared0565/aramid/releases/tag/v0.23.0
 [0.22.0]: https://github.com/jared0565/aramid/releases/tag/v0.22.0
 [0.21.9]: https://github.com/jared0565/aramid/releases/tag/v0.21.9
 [0.21.8]: https://github.com/jared0565/aramid/releases/tag/v0.21.8
