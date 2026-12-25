@@ -12,6 +12,8 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-25
+
 No dependency changed. `ARAMID.md`, which `aramid init` writes, changed (it
 explains the new exit code `4`), so re-run `aramid init` in each repo; until
 then `aramid status` names the file on its `files:` line. The git hooks did not
@@ -8059,7 +8061,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/jared0565/aramid/releases/tag/v0.23.0
 [0.22.0]: https://github.com/jared0565/aramid/releases/tag/v0.22.0
 [0.21.9]: https://github.com/jared0565/aramid/releases/tag/v0.21.9
 [0.21.8]: https://github.com/jared0565/aramid/releases/tag/v0.21.8
