@@ -72,7 +72,12 @@ a lead, not a fact.
   included, which lets a commit through on exit `2` and `3`: the gate did not
   run, and running `git commit` or `git push` again is all it takes. If
   `aramid is being updated` does not go away, the update may be stuck: end the
-  process the message names, and the pip it started if that is still running.
+  pip it started first (its child process, `-P -m pip install`), and the
+  update usually ends by itself. End the process the message names only when
+  that pip is gone: it frees the lock at once, and commands would run while pip
+  is still replacing files. Then run the update again: a pip that was ended may
+  leave files half replaced. If it finds nothing to do, that does not show the
+  files are whole: reinstall the packages with pip's `--force-reinstall`.
   A script that treats every exit code it does not know as a failure needs no
   change.
 - **`aramid doctor --fix` does not upgrade ruff, semgrep and pip-audit while

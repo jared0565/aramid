@@ -80,6 +80,60 @@ def test_the_exclusive_holder_is_the_one_named_in_a_refusal(all_alive):
     assert work_registry.exclusive_holder(1001.0, lock=Path("site-b")) is None
 
 
+def updater(run_id, pid, at, **fields):
+    plant(id=run_id, pid=pid, cmd="doctor --fix", repo=None, mode="exclusive", at=at, **fields)
+
+
+def named(now=1600.0):
+    return work_registry.exclusive_holder(now, lock=LOCK), [e["pid"] for e in work_registry.holders(now, lock=LOCK)]
+
+
+@pytest.mark.parametrize("at", [1500.0, 900.0])         # 900: the clock was set back in between
+def test_of_two_unfinished_updaters_only_the_later_one_is_named(all_alive, at):
+    """One killed in the middle leaves its entry unfinished, and its process id
+    may be another program's by now."""
+    updater("a", 7, 1000.0)
+    updater("b", 8, at)
+    assert named() == ("doctor --fix (pid 8)", [8])
+
+
+def test_an_updater_that_another_one_followed_is_not_named_after_that_one_finished(all_alive):
+    updater("a", 7, 1000.0)
+    updater("b", 8, 1500.0)
+    fleet.append_line(fleet.store_dir() / work_registry.FILE, {"kind": "end", "id": "b", "at": 1550.0})
+    assert named() == (None, [])
+    updater("c", 9, 1590.0)                             # one that finished is still told about
+    assert [e["pid"] for e in work_registry.entries(1600.0)] == [8, 9]
+
+
+def test_a_followed_updater_stays_unnamed_when_the_later_one_is_no_longer_told_about(all_alive, monkeypatch):
+    """A finished run is told about for half an hour, an unfinished one for a day."""
+    updater("a", 7, 1000.0)
+    updater("b", 8, 1500.0)
+    fleet.append_line(fleet.store_dir() / work_registry.FILE, {"kind": "end", "id": "b", "at": 1550.0})
+    late = 1550.0 + work_registry.KEEP_S + 1
+    assert named(late) == (None, [])
+    monkeypatch.setattr(work_registry, "MAX_BYTES", 300)
+    work_registry._prune(late)                          # drops the line of "b"; "a" must not outlive it
+    assert registry().read_bytes() == b""
+    assert named(late) == (None, [])
+
+
+def test_an_updater_that_another_one_followed_is_not_named_when_that_one_is_dead(monkeypatch):
+    monkeypatch.setattr(work_registry, "_alive", lambda pids: {7} & set(pids))
+    updater("a", 7, 1000.0)
+    updater("b", 8, 1500.0)
+    assert named() == (None, [])
+
+
+def test_an_updater_of_another_install_or_a_running_command_hides_nobody(all_alive):
+    plant(id="s", pid=5)
+    updater("a", 7, 1000.0)
+    updater("b", 8, 1500.0, lock="site-b")
+    plant(id="t", pid=6, at=1500.0)
+    assert named() == ("doctor --fix (pid 7)", [5, 7, 6])
+
+
 def test_asking_for_the_exclusive_holder_never_raises(monkeypatch):
     monkeypatch.setattr(work_registry, "holders", lambda *a, **k: 1 / 0)
     assert work_registry.exclusive_holder(1001.0, lock=LOCK) is None
