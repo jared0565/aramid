@@ -192,6 +192,17 @@ def test_a_large_file_is_cut_down_to_what_is_still_needed(tmp_path, clock, monke
     assert len(work_registry.entries(399 * 60.0)) == 31
 
 
+def test_of_two_ends_of_one_run_only_the_later_one_is_kept(monkeypatch):
+    plant()
+    for at in (1010.0, 1020.0):
+        fleet.append_line(registry(), {"kind": "end", "id": "a", "at": at})
+    whole = registry().read_bytes()
+    start, _, later = whole.splitlines(keepends=True)
+    monkeypatch.setattr(work_registry, "MAX_BYTES", len(whole) - 1)
+    work_registry._prune(1030.0)
+    assert registry().read_bytes() == start + later
+
+
 def test_a_large_file_is_left_alone_when_the_new_one_cannot_be_moved_into_place(tmp_path, clock, monkeypatch):
     monkeypatch.setattr(work_registry, "MAX_BYTES", 2_000)
     for n in range(40):

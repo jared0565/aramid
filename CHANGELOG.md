@@ -12,7 +12,7 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
-## [0.23.0] — 2026-12-25
+## [0.23.0] — 2026-12-26
 
 No dependency changed. `ARAMID.md`, which `aramid init` writes, changed (it
 explains the new exit code `4`), so re-run `aramid init` in each repo; until

@@ -532,19 +532,21 @@ def test_a_second_pass_whose_kill_hangs_never_costs_gitleaks_its_own_result(
     # deadline, but `run_subprocess` can spend up to 5 s reaping a killed
     # tree after that. A pass that ignores its timeout here stands in for
     # that reap: gitleaks' own scan must come back before the deadline anyway.
+    # The margin is all the time it has for that, and a busy CI runner has taken
+    # 1.3 s of the product's 1; the pass outsleeps the wider one as well.
+    monkeypatch.setattr(inline, "MARGIN_S", 15.0)
     _allow_tree(tmp_path)
 
     def fake(argv, cwd, timeout_s, env=None):
         if "--ignore-gitleaks-allow" in argv:
-            time.sleep(timeout_s + 6.0)
-            return RunnerResult("gitleaks", ToolState.TIMEOUT, duration_s=timeout_s + 6.0)
+            time.sleep(timeout_s + inline.MARGIN_S + 5.0)
+            return RunnerResult("gitleaks", ToolState.TIMEOUT)
         Path(argv[argv.index("--report-path") + 1]).write_text(
             json.dumps([_leak(tmp_path / "cfg.py", 2)]))
         return RunnerResult("gitleaks", ToolState.OK, returncode=1)
 
     monkeypatch.setattr(gitleaks, "run_subprocess", fake)
-    started = time.monotonic()
-    deadline = started + 4.0
+    deadline = time.monotonic() + inline.MARGIN_S + 3.0
     result = gitleaks.run(RunContext(root=tmp_path, inline_pass=True, gate_deadline=deadline))
     returned = time.monotonic()
 
