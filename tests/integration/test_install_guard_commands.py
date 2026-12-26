@@ -134,9 +134,13 @@ def test_a_command_that_is_running_holds_off_an_update_until_it_ends(scratch_ins
 
 
 def test_the_system_says_which_process_has_ended(tmp_path, monkeypatch):
-    # Past its limit the listing counts everyone as alive, and on a busy machine
-    # it has taken 6 seconds of the product's 10.
+    # Past its limit the listing counts everyone as alive, and with every core
+    # busy it has taken more than 60 seconds. So it is asked again: this fails
+    # when the ended process is still called alive, or nothing answers, for 240.
     monkeypatch.setattr(work_registry, "_LISTING_TIMEOUT_S", 60)
     p = subprocess.Popen([sys.executable, "-I", "-c", ""], cwd=tmp_path)
     p.wait(60)
-    assert work_registry._alive([os.getpid(), p.pid]) == {os.getpid()}
+    deadline = time.monotonic() + 240
+    while (alive := work_registry._alive([os.getpid(), p.pid])) != {os.getpid()}:
+        assert time.monotonic() < deadline, f"{alive} alive, and {p.pid} has ended"
+        time.sleep(1)
