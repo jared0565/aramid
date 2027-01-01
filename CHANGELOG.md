@@ -35,7 +35,8 @@ to publish a tag that disagrees with it.
   lands.** Over an editable install it locked only the checkout (on Windows,
   nothing), and with no aramid installed it locked nothing, so a command of the
   new version could start before the promotion had finished. It now also locks
-  the directory pip installs into. `RELEASING.md` names what is left.
+  the directory pip installs into, and makes your user `site-packages` first if
+  that is the place and it does not exist. `RELEASING.md` names what is left.
 
 ## [0.23.0] — 2026-12-26
 

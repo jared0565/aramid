@@ -96,16 +96,17 @@ class CouldNotTell(Exception):
 
 def _get(url: str, accept: str, attempts: int) -> bytes:
     scheme = urllib.parse.urlsplit(url).scheme
-    if scheme not in ("https", "http"):
-        raise CouldNotTell(f"refusing to read {url}: scheme {scheme!r} is not http(s)")
+    if scheme != "https":
+        raise CouldNotTell(f"refusing to read {url}: scheme {scheme!r} is not https")
     last: Exception | None = None
     for attempt in range(max(attempts, 1)):
         if attempt:
             time.sleep(5 * attempt)
-        # S310 justification (both lines): the scheme check above means `file:`
-        # and custom schemes never reach urlopen. The URLs come from --pypi
-        # (https://pypi.org unless a test points it elsewhere) and from the
-        # `url` of PyPI's own index entries, so neither is a literal.
+        # S310 justification (both lines): the scheme check above means `file:`,
+        # plain `http:` and custom schemes never reach urlopen. (Where PyPI
+        # itself redirects, urllib follows without that check.) The URLs come
+        # from --pypi (https://pypi.org unless a test points it elsewhere) and
+        # from the `url` of PyPI's own index entries, so neither is a literal.
         request = urllib.request.Request(  # noqa: S310
             url, headers={"Accept": accept, "User-Agent": "aramid-semgrep-mcp-watch"})
         try:

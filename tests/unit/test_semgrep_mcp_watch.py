@@ -318,7 +318,7 @@ def test_pypi_out_of_reach_is_not_a_pass(tmp_path):
     pp = tmp_path / "pyproject.toml"
     pp.write_text(PYPROJECT, encoding="utf-8")
     r = subprocess.run(
-        [sys.executable, str(SCRIPT), "--pypi", "http://127.0.0.1:9",
+        [sys.executable, str(SCRIPT), "--pypi", "https://127.0.0.1:9",
          "--attempts", "1", "--pyproject", str(pp)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=120, check=False)
@@ -327,20 +327,23 @@ def test_pypi_out_of_reach_is_not_a_pass(tmp_path):
     assert "could not" in (r.stdout + r.stderr).lower()
 
 
-def test_an_index_that_is_not_http_is_refused_before_it_is_read(tmp_path):
+@pytest.mark.parametrize("scheme", ["file", "http"])
+def test_an_index_that_is_not_https_is_refused_before_it_is_read(tmp_path, scheme):
     """The script's S310 `noqa` rests on this check: no `file:` or custom
-    scheme reaches urlopen. Without the check a `file:` URL is still read (and
-    fails as a missing file), so the reason, not the exit code, is the test."""
+    scheme reaches urlopen, and no answer that anyone on the way could have
+    changed. Without the check a `file:` URL is still read (and fails as a
+    missing file), so the reason, not the exit code, is the test."""
+    index = {"file": (tmp_path / "index").as_uri(), "http": "http://127.0.0.1:9"}[scheme]
     pp = tmp_path / "pyproject.toml"
     pp.write_text(PYPROJECT, encoding="utf-8")
     r = subprocess.run(
-        [sys.executable, str(SCRIPT), "--pypi", (tmp_path / "index").as_uri(),
+        [sys.executable, str(SCRIPT), "--pypi", index,
          "--attempts", "1", "--pyproject", str(pp)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=60, check=False)
 
     _verdict(r, r.stdout + r.stderr, 2)
-    assert "scheme 'file' is not http(s)" in r.stdout + r.stderr
+    assert f"scheme '{scheme}' is not https" in r.stdout + r.stderr
 
 
 def test_the_default_pyproject_is_this_repos(tmp_path):
