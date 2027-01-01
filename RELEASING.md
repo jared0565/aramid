@@ -204,7 +204,15 @@ finished, so a command that starts during a promotion exits 4, or 1 with a
 Python import error while aramid's own files are being swapped: run it again.
 Where the live install cannot be locked (on Windows, an install directory you
 cannot write, as long as there is no `aramid.install.lock` beside the package
-yet), the script refuses and says so.
+yet) or cannot be looked at, the script refuses and says so.
+
+It also locks the directory pip will put the new install into: this Python's
+`site-packages` if you can write there, otherwise your own user one. So a
+command of the new version exits 4 during the promotion even when the live
+aramid is an editable install, or when there is none. Two places it does not
+lock: a user `site-packages` that does not exist yet, and one that your pip
+settings choose instead (`user`, `target` or `prefix`). In those cases start no
+aramid command until the script has finished.
 
 Before `--confirm`, still check by hand that none of these is running, because
 the script cannot see them:

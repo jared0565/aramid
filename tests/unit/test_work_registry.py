@@ -489,16 +489,65 @@ def test_a_line_appended_during_the_rewrite_is_not_lost(monkeypatch):
     path = registry()
     before = b"garbage\n" * 200 + start_line() + b"\n"
     path.write_bytes(before)
-    late, real = start_line(id="late") + b"\n", Path.write_bytes
+    late, real = start_line(id="late") + b"\n", work_registry._needed
 
-    def write_bytes(self, data):
+    def needed(data, now):
         with open(path, "ab") as f:
             f.write(late)
-        return real(self, data)
-    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+        return real(data, now)
+    monkeypatch.setattr(work_registry, "_needed", needed)
     work_registry._prune(1000.0)
     assert path.read_bytes() == before + late
     assert [p.name for p in path.parent.iterdir()] == [work_registry.FILE]
+
+
+@pytest.mark.parametrize("name", ["{file}.{pid}.tmp", "{file}.chosen.tmp"])
+def test_a_link_in_the_place_of_the_rewritten_file_is_not_followed(tmp_path, clock, monkeypatch, name):
+    """The first is a name that could be guessed, the second is the very one that will be used."""
+    monkeypatch.setattr(work_registry, "MAX_BYTES", 1_000)
+    monkeypatch.setattr(work_registry.secrets, "token_hex", lambda n: "chosen")
+    other = tmp_path / "other"
+    other.write_bytes(b"precious")
+    path = registry()
+    path.write_bytes(b"garbage\n" * 200 + start_line() + b"\n")
+    planted = path.with_name(name.format(file=work_registry.FILE, pid=os.getpid()))
+    try:
+        planted.symlink_to(other)
+    except OSError:
+        pytest.skip("this user cannot make links")
+    with work_registry.running("status", None, lock=LOCK):
+        pass
+    assert other.read_bytes() == b"precious"
+    assert planted.is_symlink() and not path.is_symlink()
+    assert [e["cmd"] for e in work_registry.entries(1000.0)] == ["check", "status"]
+
+
+def test_the_rewritten_file_is_made_anew(monkeypatch):
+    """Without links, so that it runs for every user: a file that is there is neither used nor removed."""
+    monkeypatch.setattr(work_registry, "MAX_BYTES", 1_000)
+    monkeypatch.setattr(work_registry.secrets, "token_hex", lambda n: "chosen")
+    path = registry()
+    before = b"garbage\n" * 200 + start_line() + b"\n"
+    path.write_bytes(before)
+    planted = path.with_name(f"{work_registry.FILE}.chosen.tmp")
+    planted.write_bytes(b"precious")
+    with pytest.raises(FileExistsError):
+        work_registry._prune(1000.0)
+    assert planted.read_bytes() == b"precious" and path.read_bytes() == before
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes in the file system")
+def test_a_named_pipe_put_there_after_the_look_does_not_hold_up_a_command(tmp_path, checkout_env):
+    """In a child with a time limit. `_size` answers as it did before the pipe took the file's place."""
+    os.mkfifo(registry())
+    got = subprocess.run([sys.executable, "-P", "-c",
+                          "from pathlib import Path\n"
+                          "from aramid import work_registry as w\n"
+                          "w._size = lambda: 10**6\n"
+                          "with w.running('check', None, lock=Path('x')):\n"
+                          "    print('ran', w.entries(1000.0))\n"],
+                         env=checkout_env, cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert (got.returncode, got.stdout.strip(), got.stderr) == (0, "ran []", "")
 
 
 @pytest.mark.parametrize("count, more", [(5, ""), (6, "; and 1 more"), (5_000, "; and 4995 more")])

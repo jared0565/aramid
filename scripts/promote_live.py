@@ -44,6 +44,8 @@ before promotion and does not after, or a new `pip check` conflict, fails it.
 IT REFUSES WHILE A COMMAND OF THE LIVE TOOL RUNS. A command holds the lock of
 its install (`aramid.install_lock`); this takes it exclusively from before the
 install to after the last check, and installs nothing when it cannot have it.
+It takes the lock of the place pip will put the new install as well: over an
+editable install, or over none, that is not where the live one is.
 RELEASING.md lists what it cannot see.
 """
 from __future__ import annotations
@@ -54,8 +56,11 @@ import hashlib
 import json
 import os
 import re
+import secrets
+import site
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from pathlib import Path
 
@@ -135,6 +140,33 @@ def _lock_target(live_path: str | None) -> Path | None:
         return target if install_lock.applies(pkg) else None
     except OSError as exc:
         raise install_lock.Unlockable(target, exc) from exc
+
+
+def _writable(directory: str) -> bool:
+    """Can this user make a file in `directory`? Found out by making one, as pip
+    does: on Windows `os.access` does not know. It is closed and gone at once."""
+    probe = os.path.join(directory, f"aramid-promotion-{secrets.token_hex(8)}.tmp")
+    try:
+        os.close(os.open(probe, os.O_RDWR | os.O_CREAT | os.O_EXCL))
+        os.unlink(probe)
+    except OSError:
+        return False
+    return True
+
+
+def _destinations() -> list[Path]:
+    """What to lock where pip will put the new install, chosen as pip does it:
+    this interpreter's site-packages when this user can write there, otherwise
+    the user's own. Empty when that one is not there yet: it cannot be locked."""
+    directory = sysconfig.get_path("purelib")
+    if not _writable(directory):
+        if not site.ENABLE_USER_SITE:
+            return []
+        directory = site.getusersitepackages()
+    # Not `Path.is_dir`, which raises for what may not be looked at before 3.14.
+    if not os.path.isdir(directory):
+        return []
+    return [install.lock_target(Path(directory).resolve() / "aramid")]
 
 
 def _clean_env() -> dict:
@@ -445,6 +477,9 @@ def main() -> int:
                 print("no lock applies to the live install; continuing")
             else:
                 print("no installed aramid to lock; continuing")
+            for other in _destinations():
+                if other != target:
+                    hold.enter_context(install_lock.exclusive_at(other, "promotion"))
         except LocateFailed:
             print("\nrefusing: could not find out whether an aramid is installed;"
                   " without that nothing can be locked", file=sys.stderr)
@@ -454,7 +489,7 @@ def main() -> int:
                   file=sys.stderr)
             return 3
         except install_lock.Unlockable as exc:
-            print(f"\nrefusing: the live install cannot be locked ({exc.target}): {exc.error}",
+            print(f"\nrefusing: an install directory cannot be locked ({exc.target}): {exc.error}",
                   file=sys.stderr)
             return 3
 

@@ -12,6 +12,31 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`aramid doctor --fix` and `scripts/promote_live.py` refuse when they may not
+  look at the install.** Where the directory that holds aramid could not be
+  listed, or the lock in it not looked at, they took it for an install without a
+  lock and replaced packages under whatever was running. Now nothing is
+  installed, and the message says that the install cannot be locked. On Windows,
+  once there is an `aramid.install.lock`, they take it without listing the
+  directory. Other commands run there as before.
+- **A named pipe in the place of aramid's `METADATA`, or of `work.jsonl`, no
+  longer makes a command wait for ever.** On Linux and macOS, one in the place
+  of the first, or one that took the place of `~/.aramid/work.jsonl` just as a
+  command opened it, held that command up for good, and every `doctor --fix` and
+  promotion with it. The other files in `~/.aramid` are still read without this
+  check.
+- **Cutting down `~/.aramid/work.jsonl` no longer writes through a link.** The
+  new file had a name that could be guessed and was written even if something
+  was already there, so a link put there first had the file it points to
+  emptied. It now gets a name that cannot be guessed and is always made anew.
+- **`scripts/promote_live.py` also holds off commands where the new install
+  lands.** Over an editable install it locked only the checkout (on Windows,
+  nothing), and with no aramid installed it locked nothing, so a command of the
+  new version could start before the promotion had finished. It now also locks
+  the directory pip installs into. `RELEASING.md` names what is left.
+
 ## [0.23.0] — 2026-12-26
 
 No dependency changed. `ARAMID.md`, which `aramid init` writes, changed (it

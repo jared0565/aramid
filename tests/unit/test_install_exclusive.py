@@ -107,6 +107,28 @@ def test_where_no_lock_applies_the_body_just_runs(monkeypatch):
     assert ran == [1]
 
 
+def test_an_install_directory_that_cannot_be_listed_is_not_replaced_unlocked(tmp_path, monkeypatch):
+    """Windows, before the first lock file: only the metadata says that this is an install."""
+    (tmp_path / "site" / "aramid").mkdir(parents=True)
+    (tmp_path / "site" / "aramid-1.2.3.dist-info").mkdir()
+    monkeypatch.setattr(install_lock, "_WIN", True)
+    monkeypatch.setattr(install, "_WIN", True)
+    monkeypatch.setattr(install, "package_dir", lambda: tmp_path / "site" / "aramid")
+
+    def scandir(path="."):
+        raise PermissionError(13, "no access", str(path))
+    monkeypatch.setattr(os, "scandir", scandir)
+    with pytest.raises(install_lock.Unlockable) as caught:
+        with install_lock.exclusive("doctor --fix"):
+            raise AssertionError("the body ran")
+    assert caught.value.target == tmp_path / "site" / install.LOCK_NAME
+    assert isinstance(caught.value.error, PermissionError)
+    ran = []
+    with install_lock.guard("status"):                              # the shared side goes on
+        ran.append(install_lock._held)
+    assert ran == [None]
+
+
 def test_exclusive_at_is_held_busy_or_unlockable(lock_here, monkeypatch):
     with install_lock.exclusive_at(lock_here, "promotion"):
         assert install_lock.try_shared(lock_here) is None

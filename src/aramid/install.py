@@ -1,16 +1,17 @@
 """install -- which aramid is on disk, read from its metadata directory, and
 where the lock of that install lives.
 
-Standard library and `aramid.versions` only: the MCP server imports this when it
-starts and asks it again on a call, and a module it loads then would be the new
-code if an update is under way.
+Standard library and aramid's light modules only (`storefile`, `versions`): the
+MCP server imports this when it starts and asks it again on a call, and a module
+it loads then would be the new code if an update is under way.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
-from aramid import versions
+from aramid import storefile, versions
 
 LOCK_NAME = "aramid.install.lock"
 _WIN = sys.platform == "win32"
@@ -34,11 +35,15 @@ def lock_target(pkg_dir: Path | None = None) -> Path:
 
 def dist_info_dir(pkg_dir: Path | None = None) -> Path | None:
     """The one ``aramid-*.dist-info`` directory beside the package; None when
-    there is none (a source checkout) or more than one (no single answer)."""
+    there is none (a source checkout) or more than one (no single answer).
+    OSError when that cannot be found out: not `Path.glob`, which passes over a
+    directory it may not list, and so makes an install look like a checkout."""
     base = (package_dir() if pkg_dir is None else pkg_dir).parent
     try:
-        found = [p for p in base.glob("aramid-*.dist-info") if p.is_dir()]
-    except OSError:
+        with os.scandir(base) as listed:
+            found = [base / e.name for e in listed
+                     if e.name.startswith("aramid-") and e.name.endswith(".dist-info") and e.is_dir()]
+    except (FileNotFoundError, NotADirectoryError):
         return None
     return found[0] if len(found) == 1 else None
 
@@ -46,11 +51,11 @@ def dist_info_dir(pkg_dir: Path | None = None) -> Path | None:
 def installed_version(pkg_dir: Path | None = None) -> str | None:
     """The ``Version:`` of that directory's METADATA, read from disk on every
     call and returned only when it is a plain release version."""
-    meta = dist_info_dir(pkg_dir)
-    if meta is None:
-        return None
     try:
-        with open(meta / "METADATA", encoding="utf-8") as f:
+        meta = dist_info_dir(pkg_dir)
+        if meta is None:
+            return None
+        with open(meta / "METADATA", encoding="utf-8", opener=storefile.regular_only) as f:
             head = f.read(_READ_LIMIT)
     except (OSError, UnicodeError):
         return None

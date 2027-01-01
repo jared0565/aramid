@@ -50,14 +50,17 @@ def _cp(rc: int, stdout: str = "") -> subprocess.CompletedProcess:
 
 def _promote(pl, monkeypatch, tmp_path, argv, *, changes=(), tools=(OK_TOOLS, OK_TOOLS),
              conflicts=(set(), set()), drain_lock=None, digest=DIGEST,
-             download_rc=0, wheel_bytes=WHEEL_BYTES, install_rc=0, live_after="0.5.1", located=None):
+             download_rc=0, wheel_bytes=WHEEL_BYTES, install_rc=0, live_after="0.5.1", located=None,
+             destinations=()):
     """Run main() with the release, the download and every new seam faked.
     With `located`, the live install does not answer and `located()` says where it is.
+    `destinations` are the locks of where pip can put the new install.
     Returns (rc, the argv of every `pip install` that was not a dry run)."""
     site = str(tmp_path / "site-packages" / "aramid" / "__init__.py")
     lives = iter([("0.5.0", site, False) if located is None else (None, None, None),
                   (live_after, site, False)])
     monkeypatch.setattr(pl, "_located", located or (lambda: 1 / 0), raising=False)
+    monkeypatch.setattr(pl, "_destinations", lambda: list(destinations), raising=False)
     monkeypatch.setattr(sys, "argv", ["promote_live.py", "0.5.1", *argv])
     monkeypatch.setattr(pl, "_live", lambda: next(lives))
     monkeypatch.setattr(pl, "_release_digest", lambda tag, asset: digest)
@@ -484,7 +487,7 @@ def test_the_lock_is_let_go_when_the_install_fails(pl, monkeypatch, tmp_path):
     (lambda pl: pl.install_lock.Busy([{"cmd": "check", "repo": "r", "pid": 7}]),
      "refusing: aramid is running: check in r (pid 7)"),
     (lambda pl: pl.install_lock.Unlockable(Path("x"), PermissionError("no")),
-     "refusing: the live install cannot be locked")])
+     "refusing: an install directory cannot be locked")])
 def test_a_promotion_that_cannot_have_the_lock_installs_nothing(pl, monkeypatch, tmp_path, capsys, error, said):
     installed(tmp_path)
     log = []
@@ -525,7 +528,7 @@ def test_a_live_install_that_cannot_be_looked_at_is_refused(pl, monkeypatch, tmp
     monkeypatch.setattr(pl.install_lock, "applies", applies)
     rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"])
     assert (rc, installs) == (3, [])
-    assert f"refusing: the live install cannot be locked ({target}): no access" in capsys.readouterr().err
+    assert f"refusing: an install directory cannot be locked ({target}): no access" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("refusal", [{"changes": [("semgrep", "1.178.0", "1.179.0")]}, {"drain_lock": SCRIPT}])
@@ -557,6 +560,139 @@ def test_an_install_that_is_there_but_has_no_lock_is_not_called_absent(pl, monke
     out = capsys.readouterr().out
     assert rc == 0 and len(installs) == 2
     assert "no lock applies to the live install; continuing" in out and "no installed aramid" not in out
+
+
+# The new install may land somewhere else than the live one is: over an editable
+# install, over none, or where pip falls back to the user's own directory.
+
+def destination(pl, tmp_path, name="destination"):
+    (tmp_path / name).mkdir()
+    return pl.install.lock_target(tmp_path / name / "aramid")
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_where_the_new_install_lands_is_locked_from_before_it_is_there_to_the_last_check(
+        pl, monkeypatch, tmp_path, live):
+    if live:
+        installed(tmp_path)
+    target, held = destination(pl, tmp_path), []
+
+    def tools():
+        while True:
+            fd = pl.install_lock.try_shared(target)
+            held.append(fd is None)
+            if fd is not None:
+                pl.install_lock.release(fd)
+            yield OK_TOOLS
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], tools=tools(), destinations=[target])
+    assert (rc, len(installs), held) == (0, 2, [True, True])
+    fd = pl.install_lock.try_exclusive(target)
+    assert fd is not None
+    pl.install_lock.release(fd)
+
+
+def test_one_lock_is_not_taken_twice(pl, monkeypatch, tmp_path):
+    """It would refuse itself: the live install's own place is usually where pip installs, too."""
+    live, other = pl.install.lock_target(installed(tmp_path) / "aramid"), destination(pl, tmp_path)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], destinations=[live, other])
+    assert rc == 0 and len(installs) == 2
+
+
+def test_a_command_running_where_the_new_install_lands_refuses_the_promotion(
+        pl, monkeypatch, tmp_path, capsys):
+    installed(tmp_path)
+    target = destination(pl, tmp_path)
+    fd = pl.install_lock.try_shared(target)
+    try:
+        rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], destinations=[target])
+    finally:
+        pl.install_lock.release(fd)
+    assert (rc, installs) == (3, [])
+    assert "refusing: aramid is running: cannot tell which" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error", [PermissionError("no"), OSError("cannot lock")])
+def test_a_place_pip_would_use_that_cannot_be_locked_refuses_the_promotion(
+        pl, monkeypatch, tmp_path, capsys, error):
+    installed(tmp_path)
+    target, real = destination(pl, tmp_path), pl.install_lock.try_exclusive
+
+    def try_exclusive(at):
+        if at == target:
+            raise error
+        return real(at)
+    monkeypatch.setattr(pl.install_lock, "try_exclusive", try_exclusive)
+    rc, installs = _promote(pl, monkeypatch, tmp_path, ["--confirm"], destinations=[target])
+    assert (rc, installs) == (3, [])
+    assert f"refusing: an install directory cannot be locked ({target}): {error}" in capsys.readouterr().err
+
+
+@pytest.fixture
+def places(pl, monkeypatch, tmp_path):
+    """The two directories pip chooses from, `pure` and `user`."""
+    for name in ("pure", "user"):
+        (tmp_path / name).mkdir()
+    monkeypatch.setattr(pl.sysconfig, "get_path", lambda name: str(tmp_path / {"purelib": "pure"}[name]))
+    monkeypatch.setattr(pl.site, "ENABLE_USER_SITE", True)
+    monkeypatch.setattr(pl.site, "getusersitepackages", lambda: str(tmp_path / "user"))
+    return tmp_path
+
+
+@pytest.mark.parametrize("writable, user_site, want", [
+    (True, True, ["pure"]), (True, False, ["pure"]), (False, True, ["user"]), (False, False, []), (False, None, [])])
+def test_the_new_install_lands_in_site_packages_or_else_in_the_users_own(
+        pl, monkeypatch, places, writable, user_site, want):
+    asked = []
+    monkeypatch.setattr(pl, "_writable", lambda d: asked.append(Path(d).name) or writable)
+    monkeypatch.setattr(pl.site, "ENABLE_USER_SITE", user_site)
+    assert pl._destinations() == [pl.install.lock_target(places.resolve() / name / "aramid") for name in want]
+    assert asked == ["pure"]
+
+
+def test_a_user_directory_that_is_not_there_yet_is_not_locked(pl, monkeypatch, places):
+    monkeypatch.setattr(pl, "_writable", lambda d: False)
+    (places / "user").rmdir()
+    assert pl._destinations() == []
+
+
+not_for_root = pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="permission bits, which root passes")
+
+
+@not_for_root
+def test_a_user_directory_that_may_not_be_looked_at_is_not_locked(pl, monkeypatch, places):
+    """`Path.is_dir` raises here before Python 3.14."""
+    monkeypatch.setattr(pl, "_writable", lambda d: False)
+    monkeypatch.setattr(pl.site, "getusersitepackages", lambda: str(places / "user" / "deep"))
+    (places / "user").chmod(0)
+    try:
+        assert pl._destinations() == []
+    finally:
+        (places / "user").chmod(0o700)
+
+
+def test_a_directory_is_writable_when_a_file_can_be_made_in_it_and_nothing_stays(pl, tmp_path):
+    there = tmp_path / "there"
+    there.mkdir()
+    assert pl._writable(str(there)) is True and list(there.iterdir()) == []
+    assert pl._writable(str(tmp_path / "nowhere")) is False
+
+
+@not_for_root
+def test_a_readable_directory_is_not_a_writable_one(pl, tmp_path):
+    """Locking needs only to read it there, so the lock cannot tell."""
+    tmp_path.chmod(0o500)
+    try:
+        assert pl._writable(str(tmp_path)) is False
+    finally:
+        tmp_path.chmod(0o700)
+
+
+def test_a_directory_that_refuses_the_file_is_not_writable(pl, monkeypatch, tmp_path):
+    """`os.access` answers True for such a directory on Windows."""
+    def denied(*args, **kwargs):
+        raise PermissionError(13, "no access")
+    monkeypatch.setattr(pl.os, "open", denied)
+    assert pl._writable(str(tmp_path)) is False
 
 
 # When the live install does not answer, where it is decides, and not that it is silent.

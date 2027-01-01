@@ -100,6 +100,9 @@ def _main(pl, monkeypatch, argv, lives, digest=None, run=None):
     monkeypatch.setattr(pl, "_probe_tools", lambda: ok, raising=False)
     monkeypatch.setattr(pl, "_pip_check", lambda: set(), raising=False)
     monkeypatch.setattr(pl, "_drain_lock", lambda: REPO / "no-such-drain.lock", raising=False)
+    # The real answer is this machine's own install: taking its lock would stop
+    # running commands, and a running one would fail the test.
+    monkeypatch.setattr(pl, "_destinations", lambda: [])
     return pl.main(), calls
 
 

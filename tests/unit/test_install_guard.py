@@ -2,6 +2,7 @@
 and refuses the command when the install is being replaced or was replaced."""
 import argparse
 import contextlib
+import os
 
 import pytest
 
@@ -89,6 +90,25 @@ def test_where_the_lock_applies(tmp_path, monkeypatch, win, lock_file, metadata,
         (tmp_path / "site" / "aramid-1.2.3.dist-info").mkdir()
     assert install_lock.applies(pkg) is want
     assert install_lock.applies(tmp_path / "nowhere" / "aramid") is False
+
+
+@pytest.mark.parametrize("win", [False, True])
+def test_a_lock_that_cannot_be_looked_at_is_not_an_absent_one(tmp_path, monkeypatch, win):
+    """From Python 3.14 on, `Path.exists` answers False here instead of raising."""
+    monkeypatch.setattr(install_lock, "_WIN", win)
+    monkeypatch.setattr(install, "_WIN", win)
+    pkg, real = tmp_path / "site" / "aramid", os.stat
+    pkg.mkdir(parents=True)
+    target = os.fspath(install.lock_target(pkg))
+
+    def denied(path, *args, **kwargs):
+        if not isinstance(path, int) and os.fspath(path) == target:
+            raise PermissionError(13, "no access", target)
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(os, "stat", denied)
+    monkeypatch.setattr(os.path, "exists", lambda path: False)
+    with pytest.raises(PermissionError):
+        install_lock.applies(pkg)
 
 
 @pytest.mark.parametrize("win, beside", [(False, None), (True, install.LOCK_NAME), (True, "aramid-1.2.3.dist-info")])
