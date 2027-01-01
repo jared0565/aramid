@@ -27,6 +27,9 @@ def _now() -> str:
 
 
 def cmd_rebaseline(root: Path, *, yes: bool = False) -> int:
+    # The tools name files by their full path, which only a full root can be
+    # taken off; with ".", the baseline holds ids no check reports (round 369).
+    root = root.resolve()
     cfg = config_mod.load_config(root)
     ledger = Ledger(root / ".aramid" / "ledger.db")
     try:

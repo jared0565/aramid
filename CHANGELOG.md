@@ -14,6 +14,16 @@ to publish a tag that disagrees with it.
 
 ### Fixed
 
+- **`aramid rebaseline` without a path accepts what the next check reports.**
+  With the default path, or any relative one, findings of a tool that names
+  files by their full path (ruff and eslint do) were recorded under that path.
+  So it said that the baseline was rewritten, while the next push was still
+  refused on the same findings, and each of them was open twice. If that
+  happened to you, run `aramid rebaseline --yes` once more with this version.
+  The doubles stay open but block nothing; `aramid status` now lists them as
+  `out-of-scope candidates`, each with the command that closes it, which used to
+  refuse them. In 0.23.0 and earlier, give `rebaseline` the repository's full
+  path.
 - **`aramid doctor --fix` and `scripts/promote_live.py` refuse when they may not
   look at the install.** Where the directory that holds aramid could not be
   listed, or the lock in it not looked at, they took it for an install without a

@@ -1,9 +1,12 @@
 import subprocess
+from pathlib import Path
 
+from aramid import cli
 from aramid import config as config_mod
 from aramid.commands.rebaseline import cmd_rebaseline
 from aramid.ledger import Ledger
-from aramid.models import EventType
+from aramid.models import EventType, Gate
+from aramid.pipeline import run_gate
 
 
 def _git(root, *a):
@@ -78,3 +81,62 @@ def test_rebaseline_with_yes_latest_snapshot_supersedes(tmp_path, monkeypatch):
         assert led.baseline_ids() == {"B", "C"}   # latest supersedes, not union
     finally:
         led.close()
+
+
+# --- the default path (interop round 369) --------------------------------------
+# ruff and eslint name files by their full path. Against the root "." such a path
+# stays full, and the path is part of a finding's id: the baseline held ids that
+# no later check could report, and every one of those findings was open twice.
+
+def _repo_with_a_lint_finding(tmp_path, monkeypatch):
+    r = _repo(tmp_path, monkeypatch)
+    (r / "a.py").write_text("import os\n", encoding="utf-8")
+    _git(r, "commit", "-aqm", "an unused import")
+    monkeypatch.chdir(r)
+    return r
+
+
+def _lint(r):
+    """(the baseline's ids, {id: file} of ruff's open findings)"""
+    led = Ledger(r / ".aramid" / "ledger.db")
+    try:
+        return led.baseline_ids(), {i: f["file"] for i, f in led.open_findings().items()
+                                    if (f["tool"], f["status"]) == ("ruff", "open")}
+    finally:
+        led.close()
+
+
+def test_the_default_path_accepts_the_very_ids_a_check_reports(tmp_path, monkeypatch):
+    r = _repo_with_a_lint_finding(tmp_path, monkeypatch)
+    assert cli.main(["rebaseline", "--yes"]) == 0
+    accepted, rows = _lint(r)
+    assert set(rows.values()) == {"a.py"} and accepted == set(rows)
+
+    cli.main(["check", "--gate", "pre-push", "--all"])
+    assert _lint(r) == (accepted, rows)
+
+
+def test_the_rows_that_a_relative_root_left_can_be_closed_by_hand(tmp_path, monkeypatch, capsys):
+    """What 0.23.0 and earlier wrote with the default path. No run names such a
+    file again, so none closes them, nor does one block; the changelog names
+    the command used here."""
+    r = _repo_with_a_lint_finding(tmp_path, monkeypatch)
+    led = Ledger(r / ".aramid" / "ledger.db")
+    try:
+        run_gate(Path("."), Gate.ALL, "all", config_mod.load_config(r), led)
+    finally:
+        led.close()
+    (double, file), = _lint(r)[1].items()
+    assert file == (r / "a.py").as_posix()
+
+    assert cli.main(["rebaseline", "--yes"]) == 0
+    accepted, rows = _lint(r)
+    assert sorted(rows.values()) == sorted([file, "a.py"]) and double not in accepted
+
+    capsys.readouterr()
+    cli.main(["status"])
+    listed = capsys.readouterr().out
+    assert f"aramid ledger resolve {double} --out-of-scope" in listed
+    assert not any(f"aramid ledger resolve {right}" in listed for right in accepted)
+    assert cli.main(["ledger", "resolve", double, "--out-of-scope", "--reason", "full path"]) == 0
+    assert set(_lint(r)[1].values()) == {"a.py"}

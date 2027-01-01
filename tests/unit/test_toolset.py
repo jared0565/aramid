@@ -1,5 +1,7 @@
 """RUNNER_TOOL_NAMES/PRODUCER_TOOL_NAMES membership, selected_tool_names'
 per-key expansion, and ghost_candidates' predicate (T-8 section 3)."""
+from pathlib import Path
+
 from aramid import config as config_mod
 from aramid import toolset
 from aramid.runners import deps, typecheck
@@ -369,6 +371,26 @@ def test_out_of_scope_candidates_are_open_selected_and_unexaminable():
     }
     got = toolset.out_of_scope_candidates(state, selected={"mypy", "gitleaks"})
     assert set(got) == {"a"}
+
+
+def test_no_runner_examines_a_file_by_its_full_path_in_the_repo(tmp_path, monkeypatch):
+    """`aramid rebaseline` wrote such rows up to 0.23.0 (interop round 369). A
+    run names a file in the repo by its path below the root, so none of them
+    can be reported again, nor closed by a run."""
+    (tmp_path / "repo").mkdir()
+    root = tmp_path / "repo"
+    full = (root / "src" / "a.py").as_posix()
+    for tool in ("ruff", "mypy", "semgrep"):
+        assert toolset.examines_path(tool, full, root=root) is False, tool
+    monkeypatch.chdir(root)
+    assert toolset.examines_path("ruff", full, root=Path(".")) is False
+
+    # Outside the repo a tool has no other name for a file than its full path.
+    beside = (tmp_path / "repo2" / "a.py").as_posix()
+    assert toolset.examines_path("ruff", beside, root=root) is True
+    assert toolset.examines_path("semgrep", beside, root=root) is None
+    assert toolset.examines_path("ruff", "src/a.py", root=root) is True
+    assert toolset.examines_path("ruff", full) is True, "without a root there is nothing to compare with"
 
 
 def test_examines_path_for_mypy_honours_the_repos_own_files_scope(tmp_path):
