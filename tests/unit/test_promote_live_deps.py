@@ -649,23 +649,45 @@ def test_the_new_install_lands_in_site_packages_or_else_in_the_users_own(
     assert asked == ["pure"]
 
 
-def test_a_user_directory_that_is_not_there_yet_is_not_locked(pl, monkeypatch, places):
+def test_a_user_directory_that_is_not_there_yet_is_made_so_that_it_can_be_locked(pl, monkeypatch, places):
+    """pip would make it, and install into it with nothing locked."""
+    there = places / "user" / "Python" / "site-packages"
     monkeypatch.setattr(pl, "_writable", lambda d: False)
+    monkeypatch.setattr(pl.site, "getusersitepackages", lambda: str(there))
+    assert pl._destinations() == [pl.install.lock_target(there.resolve() / "aramid")]
+    assert there.is_dir()
+
+
+def test_a_user_directory_that_cannot_be_made_refuses_the_promotion(pl, monkeypatch, places):
     (places / "user").rmdir()
-    assert pl._destinations() == []
+    (places / "user").write_bytes(b"a file, not a directory")
+    monkeypatch.setattr(pl, "_writable", lambda d: False)
+    with pytest.raises(pl.install_lock.Unlockable) as caught:
+        pl._destinations()
+    assert caught.value.target == pl.install.lock_target(places / "user" / "aramid")
+    assert isinstance(caught.value.error, OSError)
+
+
+def test_a_rehearsal_does_not_ask_where_pip_installs(pl, monkeypatch, tmp_path):
+    """Asking makes a file, and can make a directory: only `--confirm` may."""
+    class Asked(list):
+        def __iter__(self):
+            raise AssertionError("asked without --confirm")
+    assert _promote(pl, monkeypatch, tmp_path, [], destinations=Asked()) == (0, [])
 
 
 not_for_root = pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="permission bits, which root passes")
 
 
 @not_for_root
-def test_a_user_directory_that_may_not_be_looked_at_is_not_locked(pl, monkeypatch, places):
-    """`Path.is_dir` raises here before Python 3.14."""
+def test_a_user_directory_that_may_not_be_looked_at_refuses_the_promotion(pl, monkeypatch, places):
     monkeypatch.setattr(pl, "_writable", lambda d: False)
     monkeypatch.setattr(pl.site, "getusersitepackages", lambda: str(places / "user" / "deep"))
     (places / "user").chmod(0)
     try:
-        assert pl._destinations() == []
+        with pytest.raises(pl.install_lock.Unlockable) as caught:
+            pl._destinations()
+        assert isinstance(caught.value.error, PermissionError)
     finally:
         (places / "user").chmod(0o700)
 

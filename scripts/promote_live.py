@@ -145,7 +145,7 @@ def _lock_target(live_path: str | None) -> Path | None:
 def _writable(directory: str) -> bool:
     """Can this user make a file in `directory`? Found out by making one, as pip
     does: on Windows `os.access` does not know. It is closed and gone at once."""
-    probe = os.path.join(directory, f"aramid-promotion-{secrets.token_hex(8)}.tmp")
+    probe = os.path.join(directory, f"aramid-promotion-{secrets.token_hex()}.tmp")
     try:
         os.close(os.open(probe, os.O_RDWR | os.O_CREAT | os.O_EXCL))
         os.unlink(probe)
@@ -157,15 +157,18 @@ def _writable(directory: str) -> bool:
 def _destinations() -> list[Path]:
     """What to lock where pip will put the new install, chosen as pip does it:
     this interpreter's site-packages when this user can write there, otherwise
-    the user's own. Empty when that one is not there yet: it cannot be locked."""
+    the user's own. pip makes that one when it is not there; so does this, since
+    only a directory that is there can be locked. Empty when there is no such
+    place, and pip's install will fail."""
     directory = sysconfig.get_path("purelib")
     if not _writable(directory):
         if not site.ENABLE_USER_SITE:
             return []
         directory = site.getusersitepackages()
-    # Not `Path.is_dir`, which raises for what may not be looked at before 3.14.
-    if not os.path.isdir(directory):
-        return []
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except OSError as exc:      # also where it may not be looked at
+            raise install_lock.Unlockable(install.lock_target(Path(directory) / "aramid"), exc) from exc
     return [install.lock_target(Path(directory).resolve() / "aramid")]
 
 

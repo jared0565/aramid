@@ -209,9 +209,10 @@ yet) or cannot be looked at, the script refuses and says so.
 It also locks the directory pip will put the new install into: this Python's
 `site-packages` if you can write there, otherwise your own user one. So a
 command of the new version exits 4 during the promotion even when the live
-aramid is an editable install, or when there is none. Two places it does not
-lock: a user `site-packages` that does not exist yet, and one that your pip
-settings choose instead (`user`, `target` or `prefix`). In those cases start no
+aramid is an editable install, or when there is none. If your user
+`site-packages` does not exist yet, the script makes it, as pip would, and if it
+cannot, it refuses. One place it does not lock: a directory that your pip
+settings choose instead (`user`, `target` or `prefix`). In that case start no
 aramid command until the script has finished.
 
 Before `--confirm`, still check by hand that none of these is running, because
