@@ -175,9 +175,13 @@ def mcp_message(exc: Refused) -> str:
 def applies(pkg_dir: Path | None = None) -> bool:
     """Is there a lock for the aramid at `pkg_dir` (default: this one)? The
     package directory itself is not looked at: it is gone for a moment while
-    the package is being replaced, and the lock must hold just then."""
+    the package is being replaced, and the lock must hold just then. OSError
+    when it cannot be found out, which is no reason to replace anything."""
     pkg = install.package_dir() if pkg_dir is None else pkg_dir
-    if install.lock_target(pkg).exists():
+    # Not `Path.exists`: from Python 3.14 on, it answers False for what it may
+    # not look at.
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        os.stat(install.lock_target(pkg))
         return True
     # On Windows the target is a file. Whoever replaces the package creates it
     # first, so it is there while the metadata directory is gone. A source

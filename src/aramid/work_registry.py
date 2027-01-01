@@ -47,8 +47,8 @@ def _path() -> Path:
 
 def _size() -> int:
     """The size of the registry, 0 when there is none. OSError when something
-    else is in its place: opening a named pipe waits for ever, so every read
-    and every write asks here first."""
+    else is in its place, so that it is not opened at all. `storefile` opens
+    without waiting, for what is put there after this look."""
     try:
         found = os.stat(_path())
     except FileNotFoundError:
@@ -64,7 +64,7 @@ def _tail(size: int) -> bytes:
     length = min(size, 2 * MAX_BYTES)
     if not length:
         return b""
-    with open(_path(), "rb") as f:
+    with open(_path(), "rb", opener=storefile.regular_only) as f:
         f.seek(size - length)
         data = f.read(length)
     # Cut in front, the first line is only the end of one.
@@ -158,10 +158,13 @@ def _prune(now: float) -> None:
     kept = b"".join(raw + b"\n" for _, lines in _needed(_tail(size), now).values() for raw in lines)
     if len(kept) >= size:
         return
-    tmp = path.with_name(f"{FILE}.{os.getpid()}.tmp")
+    # Made anew, and written through the descriptor that made it: a file or a link
+    # that is already there is never written to. The mode is `append_line`'s.
+    tmp = path.with_name(f"{FILE}.{secrets.token_hex(8)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        tmp.touch(mode=0o600)                   # as `append_line` creates the file
-        tmp.write_bytes(kept)
+        with os.fdopen(fd, "wb") as f:
+            f.write(kept)
         # Another command may have appended since the read; the next one to
         # start cuts the file down instead. A line appended between this look
         # and the move is still lost.
