@@ -258,7 +258,13 @@ def examines_path(tool: str, path: str, root: Path | None = None) -> bool | None
     With `root`, mypy's answer also honours the repo's own `[tool.mypy]
     files`/`exclude` (round 149 b) -- the same helper `run_mypy` filters by,
     so what the retire path calls out of scope is exactly what the runner
-    will never hand over."""
+    will never hand over.
+
+    With `root`, also False for a file below it that goes by its full path,
+    whatever the tool: a run names it by its path below the root. Up to 0.23.0
+    `aramid rebaseline` wrote such rows (round 369)."""
+    if root is not None and Path(path).is_relative_to(root.resolve()):
+        return False
     suffixes = _SUFFIX_SCOPE.get(tool)
     if suffixes is None:
         return None
