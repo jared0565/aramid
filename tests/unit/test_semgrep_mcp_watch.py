@@ -19,13 +19,14 @@ itself (`_get`), driven in-process near the end with the network and the clock
 stubbed.
 """
 import contextlib
+import http.client
 import importlib.util
+import io
 import json
 import subprocess
 import sys
 import types
 import urllib.error
-import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -330,7 +331,7 @@ def test_pypi_out_of_reach_is_not_a_pass(tmp_path):
 @pytest.mark.parametrize("scheme", ["file", "http"])
 def test_an_index_that_is_not_https_is_refused_before_it_is_read(tmp_path, scheme):
     """The script's S310 `noqa` rests on this check: no `file:` or custom
-    scheme reaches urlopen, and no answer that anyone on the way could have
+    scheme is ever read, and no answer that anyone on the way could have
     changed. Without the check a `file:` URL is still read (and fails as a
     missing file), so the reason, not the exit code, is the test."""
     index = {"file": (tmp_path / "index").as_uri(), "http": "http://127.0.0.1:9"}[scheme]
@@ -359,7 +360,7 @@ def test_the_default_pyproject_is_this_repos(tmp_path):
 # (ledger rows 5d92cfec, 1444a9ba, 1f84bac7): the attempt floor, the wait
 # between attempts and the request timeout. Every test above reads a snapshot,
 # so none of them ever fetched. These drive `_get` in-process, in a freshly
-# loaded copy of the script whose own `urllib` and `time` names are replaced:
+# loaded copy of the script whose own `_OPENER` and `time` names are replaced:
 # nothing global is patched, nothing touches the network and nothing waits.
 
 def _offline(answer=None):
@@ -372,16 +373,13 @@ def _offline(answer=None):
     calls, sleeps = [], []
 
     @contextlib.contextmanager
-    def urlopen(request, timeout=None):
+    def opened(request, timeout=None):
         calls.append(timeout)
         if answer is None:
             raise urllib.error.URLError("unreachable (stub)")
         yield types.SimpleNamespace(read=lambda: answer)
 
-    mod.urllib = types.SimpleNamespace(
-        parse=urllib.parse, error=urllib.error,
-        request=types.SimpleNamespace(Request=urllib.request.Request,
-                                      urlopen=urlopen))
+    mod._OPENER = types.SimpleNamespace(open=opened)
     mod.time = types.SimpleNamespace(sleep=sleeps.append)
     return mod, calls, sleeps
 
@@ -412,7 +410,7 @@ def test_each_retry_waits_five_seconds_more_than_the_one_before():
 
 
 def test_a_request_gives_up_after_thirty_seconds():
-    """Row 1f84bac7 (`timeout=30` -> `timeout=31`). Without a timeout urlopen
+    """Row 1f84bac7 (`timeout=30` -> `timeout=31`). Without a timeout the read
     waits forever, and a hung PyPI would hold the job to its 10-minute limit.
     The exact 30 is a pinned number; no outcome depends on it being 30 and not
     31. Also the one path where the first request answers."""
@@ -423,6 +421,58 @@ def test_a_request_gives_up_after_thirty_seconds():
     assert body == b'{"ok": true}'
     assert calls == [30]
     assert sleeps == []
+
+
+def _wired(monkeypatch, replies):
+    """A fresh copy of the script over urllib's real opener, with no network:
+    a connection to `host` reads `replies[host]`, the raw HTTP answer. Returns
+    the script and the (scheme, host) of every connection made."""
+    reached = []
+
+    def connect(scheme):
+        def to(conn):
+            reached.append((scheme, conn.host))
+            conn.sock = types.SimpleNamespace(
+                sendall=lambda data: None, close=lambda: None,
+                makefile=lambda *a, **kw: io.BytesIO(replies[conn.host]))
+        return to
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", connect("http"))
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", connect("https"))
+    monkeypatch.setattr(urllib.request, "getproxies", dict)
+    spec = importlib.util.spec_from_file_location("semgrep_mcp_watch", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod, reached
+
+
+def _moved_to(url):
+    return f"HTTP/1.1 302 Found\r\nLocation: {url}\r\nContent-Length: 0\r\n\r\n".encode()
+
+
+OK = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+
+
+def test_a_redirect_to_plain_http_is_refused_before_it_is_read(monkeypatch):
+    """Row 296faec5. The check on the first address says nothing about where a
+    redirect leads, and anyone on the way could change a plain answer. Every hop
+    counts, and asking again would not help, so there is no second attempt."""
+    mod, reached = _wired(monkeypatch, {
+        "pypi.invalid": _moved_to("https://files.invalid/x"),
+        "files.invalid": _moved_to("http://plain.invalid/x"), "plain.invalid": OK})
+
+    with pytest.raises(mod.CouldNotTell, match="http://plain.invalid/x: scheme 'http' is not https"):
+        mod._get("https://pypi.invalid/x", "application/json", 3)
+
+    assert reached == [("https", "pypi.invalid"), ("https", "files.invalid")]
+
+
+def test_a_redirect_that_stays_on_https_is_followed(monkeypatch):
+    mod, reached = _wired(monkeypatch, {
+        "pypi.invalid": _moved_to("https://files.invalid/x"), "files.invalid": OK})
+
+    assert mod._get("https://pypi.invalid/x", "application/json", 1) == b"{}"
+    assert reached == [("https", "pypi.invalid"), ("https", "files.invalid")]
 
 
 # -- the workflow -----------------------------------------------------------
