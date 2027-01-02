@@ -94,23 +94,38 @@ class CouldNotTell(Exception):
     """A reason the verdict is unknown. Always exit 2, never 0."""
 
 
-def _get(url: str, accept: str, attempts: int) -> bytes:
+def _https_only(url: str) -> None:
     scheme = urllib.parse.urlsplit(url).scheme
     if scheme != "https":
         raise CouldNotTell(f"refusing to read {url}: scheme {scheme!r} is not https")
+
+
+class _HttpsRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to another https address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _https_only(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_HttpsRedirects)
+
+
+def _get(url: str, accept: str, attempts: int) -> bytes:
+    _https_only(url)
     last: Exception | None = None
     for attempt in range(max(attempts, 1)):
         if attempt:
             time.sleep(5 * attempt)
-        # S310 justification (both lines): the scheme check above means `file:`,
-        # plain `http:` and custom schemes never reach urlopen. (Where PyPI
-        # itself redirects, urllib follows without that check.) The URLs come
-        # from --pypi (https://pypi.org unless a test points it elsewhere) and
-        # from the `url` of PyPI's own index entries, so neither is a literal.
+        # S310 justification: the scheme check above, which _OPENER repeats for
+        # every redirect, means `file:`, plain `http:` and custom schemes are
+        # never read. The URLs come from --pypi (https://pypi.org unless a test
+        # points it elsewhere) and from the `url` of PyPI's own index entries,
+        # so neither is a literal.
         request = urllib.request.Request(  # noqa: S310
             url, headers={"Accept": accept, "User-Agent": "aramid-semgrep-mcp-watch"})
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310
+            with _OPENER.open(request, timeout=30) as response:
                 return response.read()
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last = exc

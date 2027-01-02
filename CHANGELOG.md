@@ -12,6 +12,13 @@ to publish a tag that disagrees with it.
 
 ## [Unreleased]
 
+## [0.23.1] — 2027-01-02
+
+Bug fixes only. No dependency changed, and nothing `aramid init` writes
+changed since 0.23.0, so there is nothing to re-run if you come from there; from
+an older version, read the 0.23.0 entry first. Anything measured against an
+older version is a lead, not a fact.
+
 ### Fixed
 
 - **`aramid rebaseline` without a path accepts what the next check reports.**
@@ -8111,7 +8118,8 @@ Stated plainly because each one changes how you should deploy this:
 - **PyPI publishing is not set up.** Install from a GitHub Release artifact or
   from git; `pip install aramid` does not work.
 
-[Unreleased]: https://github.com/jared0565/aramid/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/jared0565/aramid/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/jared0565/aramid/releases/tag/v0.23.1
 [0.23.0]: https://github.com/jared0565/aramid/releases/tag/v0.23.0
 [0.22.0]: https://github.com/jared0565/aramid/releases/tag/v0.22.0
 [0.21.9]: https://github.com/jared0565/aramid/releases/tag/v0.21.9
